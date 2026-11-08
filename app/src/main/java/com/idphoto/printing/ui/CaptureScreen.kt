@@ -2,14 +2,20 @@ package com.idphoto.printing.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.View
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
-import androidx.camera.view.CameraController
-import androidx.camera.view.LifecycleCameraController
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.camera.view.TransformExperimental
 import androidx.compose.foundation.BorderStroke
@@ -71,7 +77,7 @@ import java.util.UUID
 
 data class CapturedPhoto(
     val file: File,
-    val cameraSquare: FloatRect?,
+    val cameraCrop: FloatRect?,
     val framingError: String? = null,
     val allowLowResolution: Boolean = false,
 )
@@ -98,26 +104,86 @@ fun CaptureScreen(
     }
     var isCapturing by remember { mutableStateOf(false) }
     val fullFrame = landscape || asa
+    val guideAspect = if (asa) if (asaPerson == null) 3f / 2f else 3f / 4f else 1f
+    val guideFraction = if (asa) {
+        if (asaPerson == null) CaptureGuideMapper.ASA_TOGETHER_FRACTION else CaptureGuideMapper.ASA_PERSON_FRACTION
+    } else CaptureGuideMapper.SINGLE_FRACTION
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var previewView by remember { mutableStateOf<PreviewView?>(null) }
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted -> hasPermission = granted }
-    val controller = remember {
-        LifecycleCameraController(context).apply {
-            cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
-            imageCaptureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
-            setEnabledUseCases(CameraController.IMAGE_CAPTURE)
-        }
+    val cameraProviderFuture = remember { ProcessCameraProvider.getInstance(context) }
+    val imageCapture = remember {
+        ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build()
     }
 
     LaunchedEffect(Unit) {
         if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
-    DisposableEffect(hasPermission, lifecycleOwner) {
-        if (hasPermission) controller.bindToLifecycle(lifecycleOwner)
-        onDispose { controller.unbind() }
+    DisposableEffect(hasPermission, lifecycleOwner, previewView) {
+        val view = previewView
+        var disposed = false
+        var provider: ProcessCameraProvider? = null
+        var boundPreview: Preview? = null
+        fun bindPreview() {
+            if (disposed || !hasPermission || view == null || !view.isAttachedToWindow ||
+                view.width <= 0 || view.height <= 0 || !cameraProviderFuture.isDone) return
+            val viewport = view.viewPort ?: return
+            val rotation = view.display?.rotation ?: return
+            try {
+                val activeProvider = cameraProviderFuture.get().also { provider = it }
+                boundPreview?.let { activeProvider.unbind(it, imageCapture) }
+                // This portrait UI is the source of truth. CameraController's motion-sensor
+                // auto-rotation can otherwise turn a sideways/flat-phone shot into a different
+                // orientation from the still-portrait preview.
+                imageCapture.targetRotation = rotation
+                val preview = Preview.Builder().setTargetRotation(rotation).build()
+                preview.setSurfaceProvider(view.surfaceProvider)
+                val camera = activeProvider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA,
+                    UseCaseGroup.Builder().setViewPort(viewport).addUseCase(preview).addUseCase(imageCapture).build())
+                val taps = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
+                    override fun onDown(event: MotionEvent) = true
+                    override fun onSingleTapUp(event: MotionEvent): Boolean {
+                        camera.cameraControl.startFocusAndMetering(FocusMeteringAction.Builder(
+                            view.meteringPointFactory.createPoint(event.x, event.y)).build())
+                        return true
+                    }
+                })
+                val scaling = ScaleGestureDetector(view.context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    override fun onScale(detector: ScaleGestureDetector): Boolean {
+                        camera.cameraInfo.zoomState.value?.let { zoom ->
+                            camera.cameraControl.setZoomRatio((zoom.zoomRatio * detector.scaleFactor)
+                                .coerceIn(zoom.minZoomRatio, zoom.maxZoomRatio))
+                        }
+                        return true
+                    }
+                })
+                view.setOnTouchListener { target, event ->
+                    val scaleHandled = scaling.onTouchEvent(event)
+                    val tapHandled = !scaling.isInProgress && taps.onTouchEvent(event)
+                    if (event.actionMasked == MotionEvent.ACTION_UP) target.performClick()
+                    scaleHandled || tapHandled
+                }
+                boundPreview = preview
+                errorMessage = null
+            } catch (failure: Exception) {
+                errorMessage = failure.message ?: "The camera could not start. Reopen it and try again."
+            }
+        }
+        val layoutListener = View.OnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (boundPreview == null || right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) bindPreview()
+        }
+        view?.addOnLayoutChangeListener(layoutListener)
+        cameraProviderFuture.addListener({ if (!disposed) bindPreview() }, ContextCompat.getMainExecutor(context))
+        view?.post { if (!disposed && boundPreview == null) bindPreview() }
+        onDispose {
+            disposed = true
+            view?.removeOnLayoutChangeListener(layoutListener)
+            view?.setOnTouchListener(null)
+            boundPreview?.let { provider?.unbind(it, imageCapture) }
+        }
     }
 
     BackHandler(enabled = isCapturing) { }
@@ -140,13 +206,12 @@ fun CaptureScreen(
                         PreviewView(viewContext).apply {
                             scaleType = PreviewView.ScaleType.FILL_CENTER
                             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-                            this.controller = controller
                             previewView = this
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
-                if (!fullFrame) FaceGuide(modifier = Modifier.fillMaxSize())
+                if (!landscape) CaptureGuide(guideAspect, guideFraction, showEyes = !asa || asaPerson != null, modifier = Modifier.fillMaxSize())
             }
         } else {
             PermissionPrompt(onChoosePhoto = onChoosePhoto, onRequest = {
@@ -231,7 +296,8 @@ fun CaptureScreen(
                             activePreview == null ||
                             activePreview.width <= 0 ||
                             activePreview.height <= 0 ||
-                            previewTransform == null
+                            previewTransform == null ||
+                            activePreview.previewStreamState.value != PreviewView.StreamState.STREAMING
                         ) {
                             errorMessage =
                                 "The camera is still starting. Wait a moment, then tap Take Photo again."
@@ -239,10 +305,7 @@ fun CaptureScreen(
                         }
                         isCapturing = true
                         val previewSize = ImageSize(activePreview.width, activePreview.height)
-                        val guide = squareGuideRect(
-                            width = activePreview.width.toFloat(),
-                            height = activePreview.height.toFloat(),
-                        )
+                        val guide = CaptureGuideMapper.guide(previewSize, guideAspect, guideFraction)
                         val captureDir = File(context.cacheDir, "captures").apply { mkdirs() }
                         val photoFile = File(
                             captureDir,
@@ -255,23 +318,26 @@ fun CaptureScreen(
                             .setMetadata(metadata)
                             .build()
                         try {
-                            controller.takePicture(
+                            imageCapture.targetRotation = activePreview.display.rotation
+                            imageCapture.takePicture(
                                 options,
                                 ContextCompat.getMainExecutor(context),
                                 object : ImageCapture.OnImageSavedCallback {
                                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                                         try {
-                                            // LifecycleCameraController binds both use cases to PreviewView's
-                                            // viewport. Saved JPEGs are cropped to it by CameraX; normalize
+                                            // Both use cases share the displayed viewport and rotation.
+                                            // Saved JPEGs are cropped to it by CameraX; normalize
                                             // in upright coordinates rather than mixing raw buffer rotations.
-                                            val mapping = if (fullFrame) null else runCatching {
-                                                CaptureGuideMapper.map(previewSize, BitmapLoader.uprightSize(photoFile), guide)
+                                            val mapping = if (landscape) null else runCatching {
+                                                val savedSize = BitmapLoader.uprightSize(photoFile)
+                                                if (asa) CaptureGuideMapper.mapFrame(previewSize, savedSize, guide)
+                                                else CaptureGuideMapper.map(previewSize, savedSize, guide)
                                             }
                                             isCapturing = false
                                             onCaptured(
                                                 CapturedPhoto(
                                                     file = photoFile,
-                                                    cameraSquare = mapping?.getOrNull(),
+                                                    cameraCrop = mapping?.getOrNull(),
                                                     framingError = mapping?.exceptionOrNull()?.message,
                                                 ),
                                             )
@@ -349,9 +415,9 @@ fun CaptureScreen(
 }
 
 @Composable
-private fun FaceGuide(modifier: Modifier = Modifier) {
+private fun CaptureGuide(aspect: Float, fraction: Float, showEyes: Boolean, modifier: Modifier = Modifier) {
     Canvas(modifier) {
-        val source = squareGuideRect(size.width, size.height)
+        val source = CaptureGuideMapper.guide(ImageSize(size.width.toInt(), size.height.toInt()), aspect, fraction)
         val guide = Rect(source.left, source.top, source.right, source.bottom)
         val shade = Color.Black.copy(alpha = 0.34f)
         drawRect(
@@ -379,21 +445,16 @@ private fun FaceGuide(modifier: Modifier = Modifier) {
             size = guide.size,
             style = Stroke(width = 4.dp.toPx()),
         )
-        val eyeY = guide.top + guide.height * 0.40f
-        drawLine(
+        if (showEyes) {
+            val eyeY = guide.top + guide.height * 0.40f
+            drawLine(
             color = Color.White.copy(alpha = 0.65f),
             start = Offset(guide.left + guide.width * 0.18f, eyeY),
             end = Offset(guide.right - guide.width * 0.18f, eyeY),
             strokeWidth = 2.dp.toPx(),
-        )
+            )
+        }
     }
-}
-
-private fun squareGuideRect(width: Float, height: Float): FloatRect {
-    val side = width * 0.72f
-    val left = (width - side) / 2f
-    val top = (height - side) / 2f
-    return FloatRect(left, top, left + side, top + side)
 }
 
 @Composable

@@ -6,9 +6,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.exifinterface.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.filters.SdkSuppress
 import com.idphoto.printing.core.AsaCrop
 import com.idphoto.printing.core.FloatRect
 import com.idphoto.printing.print.AsaSheetJpegGenerator
@@ -115,5 +118,27 @@ class CropPipelineInstrumentedTest {
                 assertEquals(600.0, exif.getAttributeDouble(ExifInterface.TAG_Y_RESOLUTION, 0.0), 0.01)
             }
         } finally { crop.recycle() }
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 29)
+    fun capturedOriginalIsSavedInDownloadsWithoutChangingItsBytesOrOrientation() = runBlocking {
+        val original = File(directory, "rener-regression-${System.nanoTime()}.jpg")
+        photo(8).file.copyTo(original)
+        val saved = GalleryPhotoStore.save(context, original)
+        try {
+            assertArrayEquals(original.readBytes(), requireNotNull(context.contentResolver.openInputStream(saved)).use { it.readBytes() })
+            requireNotNull(context.contentResolver.query(saved, arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH,
+                MediaStore.MediaColumns.MIME_TYPE, MediaStore.MediaColumns.IS_PENDING,
+            ), null, null, null)).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(original.name, it.getString(0))
+                assertEquals("${Environment.DIRECTORY_DOWNLOADS}/", it.getString(1))
+                assertEquals("image/jpeg", it.getString(2))
+                assertEquals(0, it.getInt(3))
+            }
+        } finally {
+            assertEquals(1, context.contentResolver.delete(saved, null, null))
+        }
     }
 }

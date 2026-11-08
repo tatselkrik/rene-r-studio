@@ -4,6 +4,21 @@ Version milestones are listed below; intermediate development and validation bui
 
 Entries dated October 28 record source and documentation publication of local builds prepared on October 27. Signed APKs and checksums remain local. Physical-test limitations are retained below.
 
+## 1.0.15 - 2026-11-08
+
+- Retain Downloads saving/selection and guide-based ASA framing from the first local test candidate.
+- Bind preview and image capture to the same explicit CameraX viewport and display rotation. This prevents motion-sensor auto-rotation from producing a landscape JPEG behind a portrait UI when the phone is sideways or flat. Keep tap-to-focus and pinch zoom.
+- Keep the ASA Separate portrait guide above the bottom controls, with an eye-position line for aligning the two heads. Together retains its horizontal 3:2 guide without an individual eye line; each Separate source uses 3:4 and Single uses its established square. Both ASA modes remain free of person identification/picking. Preserve the untouched original in Downloads before using the guide crop.
+- Build 19 source and documentation are published on GitHub; the signed installer and checksum remain local. Verification passed: 110 JVM tests, four API 36 image/storage tests, debug/release assembly, release lint (zero errors/26 advisory warnings), 14 automated workflow checks and five guide/capture comparisons. The exact signed update passed nine checks on the Samsung S24 FE/Android 17, including all ASA import paths, 3:4 capture and Downloads saving. All four portrait-guide edges and its eye line are visible; camera permission was retained, installed bytes match the local APK, and normal screen sleep was restored. Physical printing was not retested.
+
+## 1.0.14 - 2026-11-08 (local candidate)
+
+- Start all Open Photo entry points in Downloads on Android 8.0 and later, using a single-image document selection contract. Selecting a file returns to Single's crop or ASA's editor; cancel preserves the current work. Earlier Android versions retain the standard document chooser.
+- Save every new Single, ASA and Landscape camera original directly in Downloads before editing, regardless of printing. Preserve unique filenames, orientation, retry/error handling and existing photos; imported files are not duplicated.
+- Keep Single's existing square guide and add matching white frames for ASA: horizontal 3:2 Together, portrait 3:4 Separately. Use the same geometry for drawing and capture mapping. ASA starts from that captured region rather than refitting the whole camera image; a mismatched viewport is rejected. Wait for a streaming camera preview before capture.
+- Preserve ASA return-to-pair and left/right placement, optional framing and backgrounds, eight Single layouts, Landscape borders/paper settings, package/signing identity and printer calibration. Build 18 is prepared locally; no new source push, tag, GitHub Release or installer upload is authorized.
+- First phone test confirmed update installation, retained camera permission and saving the camera original to Downloads, but exposed a preview/capture orientation mismatch. This local test candidate is superseded by v1.0.15. Physical printing was not tested.
+
 ## 1.0.13 - 2026-10-30
 
 - Patch Guava and affected build libraries. Use security-patched Gradle 9.8.1 and Kotlin/Compose compiler 2.4.21 with compatible Android Gradle Plugin 9.4.1. Pin the official Gradle distribution checksum, verify the refreshed wrapper JAR and freeze CI actions to their current immutable commits.

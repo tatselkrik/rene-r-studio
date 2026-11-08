@@ -82,3 +82,13 @@
 - Bound IPP metadata before recursive decoding. ASA/Landscape can use region-decoded bitmaps directly; Single retains its file crop. Avoid reintroducing temporary PNG round trips without a demonstrated need.
 - The local security candidate is v1.0.13/build17. Earlier Git authorization covered v1.0.9–v1.0.12 only; new publication approval is required. Keep review material outside the current-only README.
 - Later on October 30, Kirk explicitly authorized the v1.0.13 source/documentation commit and push, excluding the security report. This supersedes the preceding Git hold. Keep that report, the signed APK and checksum local; no new tag or GitHub Release is authorized, and approval does not establish physical-test success.
+
+## 2026-11-08
+
+- Kirk requested every new camera shot in Single, ASA and Landscape save directly in Downloads, whether printed or not. This supersedes Pictures / ReneR ID Print for new captures; leave existing photos in place. Open Photo should start in Downloads so those shots can be selected directly.
+- The visible camera guide defines the initial working crop. Single retains its square. ASA Together uses the final horizontal 3:2 shape without an individual eye-position line; Separately uses a 3:4 portrait half with an eye-position line to align the two heads. Kirk explicitly distinguished these modes. Neither ASA mode has person identification or a person picker. Preserve return-to-pair behavior and save the untouched original before applying the guide crop.
+- Fix and test locally on the connected phone. The earlier v1.0.13 source-push authorization does not authorize publishing this new candidate; keep the security report and APKs local.
+
+- Kirk clarified that Single's square framing already worked; retain its established geometry. ASA needs the new rectangular guides. In the locked portrait UI, bind preview and capture to the same explicit CameraX viewport and display rotation: motion-sensor auto-rotation produced a landscape JPEG when the phone was sideways/flat. Preserve tap focus and pinch zoom with direct binding.
+- Android's document picker has a separate preview icon that opens a viewer. Select by the file row/name or thumbnail body; tests must bring rows into the visible area before tapping. The OS may reset sorting between launches, so do not claim an application-enforced newest-first order.
+- After the v1.0.15 phone checks, Kirk explicitly authorized the source/documentation commit and push on November 8. This supersedes the earlier Git hold for this update. Keep the security report, APKs and checksums local; no new tag, GitHub Release or installer upload is included.

@@ -66,6 +66,6 @@ fun SaveCaptureScreen(capture: CapturedPhoto, onSaved: (Uri) -> Unit) {
                     Uri.parse("package:${context.packageName}")))
             }) { Text("App settings") }
         }
-        Text("Pictures / ${GalleryPhotoStore.ALBUM}", style = MaterialTheme.typography.bodySmall)
+        Text(GalleryPhotoStore.LOCATION, style = MaterialTheme.typography.bodySmall)
     }
 }

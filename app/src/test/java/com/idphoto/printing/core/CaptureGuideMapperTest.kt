@@ -50,4 +50,54 @@ class CaptureGuideMapperTest {
     fun invalidGuideIsRejected() {
         CaptureGuideMapper.map(preview, ImageSize(3000, 4000), guide.copy(top = Float.NaN))
     }
+
+    @Test fun singleOverlayRetainsTheEstablishedSquare() {
+        val frame = CaptureGuideMapper.guide(preview)
+        assertEquals(151.2f, frame.left, 0.01f)
+        assertEquals(331.2f, frame.top, 0.01f)
+        assertEquals(777.6f, frame.width, 0.01f)
+        assertEquals(frame.width, frame.height, 0.001f)
+    }
+
+    @Test fun asaTogetherUsesOnlyTheVisibleHorizontalFrame() {
+        val display = ImageSize(1080, 720)
+        val frame = CaptureGuideMapper.guide(display, AsaLayout.PHOTO_ASPECT, 0.9f)
+        val crop = CaptureGuideMapper.mapFrame(display, ImageSize(3000, 2000), frame)
+        assertEquals(150f, crop.left, 0.01f)
+        assertEquals(100f, crop.top, 0.01f)
+        assertEquals(2850f, crop.right, 0.01f)
+        assertEquals(1900f, crop.bottom, 0.01f)
+        assertEquals(AsaLayout.PHOTO_ASPECT, crop.width / crop.height, 0.0001f)
+    }
+
+    @Test fun asaSeparateKeepsThePortraitHalfWithoutWideningIt() {
+        val frame = CaptureGuideMapper.guide(preview, AsaLayout.PERSON_ASPECT, CaptureGuideMapper.ASA_PERSON_FRACTION)
+        val crop = CaptureGuideMapper.mapFrame(preview, ImageSize(3000, 4000), frame)
+        assertEquals(525f, crop.left, 0.01f)
+        assertEquals(700f, crop.top, 0.01f)
+        assertEquals(2475f, crop.right, 0.01f)
+        assertEquals(3300f, crop.bottom, 0.01f)
+        assertEquals(AsaLayout.PHOTO_ASPECT, 2f * crop.width / crop.height, 0.0001f)
+    }
+
+    @Test fun asaExifRotationDoesNotChangeVisibleFraming() {
+        val display = ImageSize(1080, 720)
+        val frame = CaptureGuideMapper.guide(display, AsaLayout.PHOTO_ASPECT, 0.9f)
+        val expected = CaptureGuideMapper.mapFrame(display, ImageSize(3000, 2000), frame)
+        for (rotation in listOf(0, 90, 180, 270)) {
+            val encoded = if (rotation == 90 || rotation == 270) ImageSize(2000, 3000) else ImageSize(3000, 2000)
+            assertEquals(expected, CaptureGuideMapper.mapFrame(display,
+                CaptureGuideMapper.uprightSize(encoded, rotation), frame))
+        }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rectangularFrameOutsidePreviewIsRejected() {
+        CaptureGuideMapper.mapFrame(preview, ImageSize(3000, 4000), FloatRect(-1f, 0f, 900f, 600f))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rectangularFrameCannotHideViewportMismatch() {
+        CaptureGuideMapper.mapFrame(preview, ImageSize(3000, 3000), FloatRect(100f, 100f, 900f, 600f))
+    }
 }

@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -161,10 +160,13 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
         workingFiles.clear()
     }
 
-    fun openPhoto(uri: Uri, index: Int) = work {
+    fun openPhoto(uri: Uri, index: Int, capture: CapturedPhoto? = null) = work {
         val opened = PhotoImporter.open(context, uri)
         workingFiles += opened.file
-        val source = AsaSource(opened, AsaCrop.fit(opened.size, aspect))
+        val crop = if (capture == null) AsaCrop.fit(opened.size, aspect) else requireNotNull(capture.cameraCrop) {
+            capture.framingError ?: "The camera guide could not be matched. The original was saved; please retake the photo."
+        }
+        val source = AsaSource(opened, crop)
         val updated = photos.toMutableList()
         if (index < updated.size) {
             updated[index].photo.file.delete()
@@ -179,7 +181,7 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
         stage = AsaStage.EDIT
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(OpenPhotoContract()) { uri ->
         if (uri != null) {
             cameraOpen = false
             openPhoto(uri, captureIndex)
@@ -189,7 +191,7 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     pendingCapture?.let { capture ->
         SaveCaptureScreen(capture) { savedUri ->
             pendingCapture = null
-            openPhoto(savedUri, captureIndex)
+            openPhoto(savedUri, captureIndex, capture)
             capture.file.delete()
         }
         return
@@ -205,7 +207,7 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
             workingFiles += capture.file
             cameraOpen = false
             pendingCapture = capture
-        }, onPrinterSetup = ::closeCamera, onChoosePhoto = { picker.launch(arrayOf("image/*")) },
+        }, onPrinterSetup = ::closeCamera, onChoosePhoto = { picker.launch(Unit) },
             asa = true, asaPerson = if (mode == AsaMode.SEPARATE) captureIndex + 1 else null)
         return
     }
@@ -298,7 +300,7 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                         }
                         if (mode == AsaMode.SEPARATE) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             repeat(mode.photoCount) { index ->
-                                OutlinedButton({ captureIndex = index; picker.launch(arrayOf("image/*")) }, Modifier.weight(1f),
+                                OutlinedButton({ captureIndex = index; picker.launch(Unit) }, Modifier.weight(1f),
                                     enabled = !busy && index <= photos.size) { Text("Open ${index + 1}") }
                             }
                         }

@@ -12,9 +12,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 
-/** Save the untouched camera JPEG, including its orientation, before editing it. */
+/** Save the untouched camera JPEG, including its orientation, to Downloads before editing it. */
 object GalleryPhotoStore {
-    const val ALBUM = "ReneR ID Print"
+    const val LOCATION = "Downloads"
 
     suspend fun save(context: Context, source: File): Uri =
         withContext(Dispatchers.IO + NonCancellable) {
@@ -22,20 +22,20 @@ object GalleryPhotoStore {
             if (Build.VERSION.SDK_INT >= 29) {
                 val resolver = context.contentResolver
                 val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, source.name)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$ALBUM")
-                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, source.name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
-                val uri = requireNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)) {
-                    "The photo album could not be opened."
+                val uri = requireNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)) {
+                    "Downloads could not be opened."
                 }
                 try {
                     requireNotNull(resolver.openOutputStream(uri, "w")).use { output ->
                         source.inputStream().use { it.copyTo(output) }
                     }
                     check(resolver.update(uri, ContentValues().apply {
-                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                        put(MediaStore.MediaColumns.IS_PENDING, 0)
                     }, null, null) == 1) { "The saved photo could not be made visible in the gallery." }
                     uri
                 } catch (error: Exception) {
@@ -44,8 +44,8 @@ object GalleryPhotoStore {
                 }
             } else {
                 @Suppress("DEPRECATION")
-                val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), ALBUM)
-                check(directory.isDirectory || directory.mkdirs()) { "The photo album could not be created." }
+                val directory = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                check(directory.isDirectory || directory.mkdirs()) { "Downloads could not be created." }
                 val destination = File(directory, source.name)
                 // A unique camera filename prevents replacing an earlier original.
                 check(destination.createNewFile()) { "A photo with this name already exists." }

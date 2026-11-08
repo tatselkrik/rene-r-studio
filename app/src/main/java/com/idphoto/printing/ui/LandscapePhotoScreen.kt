@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
@@ -128,7 +127,7 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
         preview = null
         finalPreview = false
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(OpenPhotoContract()) { uri ->
         if (uri != null) openPhoto(uri)
     }
     pendingCapture?.let { capture ->
@@ -147,7 +146,7 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
             pendingCapture = it
         }, onPrinterSetup = { cameraOpen = false }, onChoosePhoto = {
             cameraOpen = false
-            picker.launch(arrayOf("image/*"))
+            picker.launch(Unit)
         }, landscape = true)
         return
     }
@@ -236,7 +235,7 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
         if (preview == null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button({ cameraOpen = true }, Modifier.weight(1f).height(48.dp), enabled = !busy) { Text("Take Photo") }
-                OutlinedButton({ picker.launch(arrayOf("image/*")) }, Modifier.weight(1f).height(48.dp), enabled = !busy) {
+                OutlinedButton({ picker.launch(Unit) }, Modifier.weight(1f).height(48.dp), enabled = !busy) {
                     Text("Open Photo")
                 }
             }

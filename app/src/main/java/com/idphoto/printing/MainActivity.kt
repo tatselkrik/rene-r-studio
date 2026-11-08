@@ -6,7 +6,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import com.idphoto.printing.ui.OpenPhotoContract
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -142,7 +142,7 @@ private fun IdPhotoWorkflow() {
                 }
             }
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+    val picker = rememberLauncherForActivityResult(OpenPhotoContract()) { uri ->
         if (uri != null) openImportedPhoto(uri)
     }
 
@@ -215,7 +215,7 @@ private fun IdPhotoWorkflow() {
         autoAdjust = false
         adjustedBitmap = null
         try {
-            val square = requireNotNull(capture.cameraSquare) {
+            val square = requireNotNull(capture.cameraCrop) {
                 capture.framingError ?: "The square could not be matched. The original was saved; use Open Photo to reframe it."
             }
             val analyzed = analyzer.analyze(Uri.fromFile(file), square, capture.allowLowResolution)
@@ -299,7 +299,7 @@ private fun IdPhotoWorkflow() {
                 printerReturn = WorkflowScreen.CAPTURE
                 screen = WorkflowScreen.PRINTER_SETUP
             },
-            onChoosePhoto = { picker.launch(arrayOf("image/*")) },
+            onChoosePhoto = { picker.launch(Unit) },
             onAsa = { screen = WorkflowScreen.ASA },
         )
         WorkflowScreen.SAVE_CAPTURE -> {
@@ -314,7 +314,7 @@ private fun IdPhotoWorkflow() {
             photo = importedPhoto, crop = importCrop,
             busy = importBusy, error = importError,
             onCropChange = { importCrop = it; importError = null },
-            onChooseFile = { picker.launch(arrayOf("image/*")) },
+            onChooseFile = { picker.launch(Unit) },
             onBack = {
                 ++importGeneration
                 importJob?.cancel()

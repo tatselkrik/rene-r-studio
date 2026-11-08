@@ -2,13 +2,13 @@
 
 ## What Git Does
 
-The current source version is **v1.0.13 / versionCode 17**. Kirk authorized its source/documentation commit and push on October 30, 2026, excluding the security report. The signed APK and checksum remain local. Preserve all existing signed installers and the saved signing identity.
+The current source version is **v1.0.15 / versionCode 19**. Kirk authorized its source/documentation commit and push on November 8, 2026. The security report, signed APK and checksum remain local. Preserve all existing signed installers and the saved signing identity.
 
 Git preserves named snapshots of the source code. Local Git works without internet; publishing to GitHub requires an authenticated account. Source lives on `main` in [tatselkrik/rene-r-studio](https://github.com/tatselkrik/rene-r-studio). The v1.0.9–v1.0.12 source states and release logs were published separately in version order. Signed APKs and checksums remain local; historical tags and release assets are preserved.
 
 On October 28, 2026, Kirk explicitly authorized source/release-log pushes for v1.0.9 through v1.0.12, one version at a time, and requested a current README without code-review material. This supersedes the earlier Git publication hold. APKs and checksums remain local; no new tag or GitHub Release is included. Local checks and emulator output do not establish successful physical ASA or landscape printing.
 
-Version 1.0.13 patches affected dependencies, bounds printer responses, pins CI actions and removes redundant ASA/Landscape crop processing. It preserves the remembered Landscape borders, ASA return-to-pair behavior, Single framing, backgrounds, layouts and calibration. See [CHANGELOG.md](CHANGELOG.md) and the [v1.0.13 user guide](docs/user-guide-v1.0.13.md).
+Version 1.0.15 adds Downloads saving/selection and camera guides for ASA Together and Separately. It aligns capture orientation with the preview while preserving Single's square geometry, ASA return-to-pair behavior, backgrounds, layouts and calibration. See [CHANGELOG.md](CHANGELOG.md) and the [v1.0.15 user guide](docs/user-guide-v1.0.15.md).
 
 Useful commands in Android Studio's Terminal:
 
@@ -39,11 +39,11 @@ git switch main
 git merge codex/short-feature-name
 ```
 
-For the next release, choose a new `versionName`, increase `versionCode` above `17`, build the installer with the same signing key, and publish a matching tag only after the required checks and Kirk's publication authorization.
+For the next release, choose a new `versionName`, increase `versionCode` above `19`, build the installer with the same signing key, and publish a matching tag only after the required checks and Kirk's publication authorization.
 
 ## Source publication authorization
 
-The October 30 authorization covers the v1.0.13 source/documentation commit and push to main, excluding the security report. Match the application source state to its saved build fingerprint and verify the exact pushed commit in CI. Keep the report, signed APK and checksum local. Preserve every existing APK, checksum, key, tag and release. Installer publication or new tags require separate authorization; do not rebuild unchanged tested source. This supersedes the earlier approval hold for v1.0.13 without establishing physical-test success.
+The November 8 authorization covers the v1.0.15 source/documentation commit and push to main. Match the application source state to its saved build fingerprint and verify the exact pushed commit in CI. Keep the security report, signed APK and checksum local. Preserve every existing APK, checksum, key, tag and release. Installer publication or new tags require separate authorization; do not rebuild unchanged tested source. This supersedes the earlier publication hold for this update. Phone checks passed; physical printing was not retested.
 
 ## Local Git Versus Backup
 
