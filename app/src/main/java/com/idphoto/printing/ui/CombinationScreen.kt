@@ -32,6 +32,7 @@ import com.idphoto.printing.core.SheetLayout
 
 @Composable
 fun CombinationScreen(
+    passportFits: Boolean,
     selectedCombination: SheetCombination,
     onCombinationSelected: (SheetCombination) -> Unit,
     onBack: () -> Unit,
@@ -53,7 +54,7 @@ fun CombinationScreen(
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "Select one maximum-use combination for this 5 × 7 sheet.",
+            text = if (passportFits) "Choose a layout for your 5 × 7 sheet." else "Square layouts only. Reframe to include passport photos.",
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodyMedium,
             color = Muted,
@@ -69,7 +70,7 @@ fun CombinationScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(
-                items = SheetLayout.combinations,
+                items = SheetLayout.combinations.filter { passportFits || it.passportCount == 0 },
                 key = { it.name },
             ) { combination ->
                 CombinationOption(

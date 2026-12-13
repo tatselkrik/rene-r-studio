@@ -16,8 +16,13 @@ android {
         applicationId = "com.idphoto.printing"
         minSdk = 23
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.0.15"
+        versionCode = 20
+        versionName = "1.0.16"
+
+        // The default installer remains universal. An ARM64-only build is opt-in.
+        if (providers.gradleProperty("studioArm64").orNull == "true") {
+            ndk { abiFilters += "arm64-v8a" }
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

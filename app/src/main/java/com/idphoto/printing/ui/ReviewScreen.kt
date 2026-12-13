@@ -2,6 +2,7 @@ package com.idphoto.printing.ui
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -80,6 +81,14 @@ fun ReviewScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState()),
         ) {
+            if (!isLoading && review != null && review.failureMessage == null && !review.readyToPrint) {
+                val issue = review.checks.firstOrNull { it.status == CheckStatus.FAIL &&
+                    it.kind != com.idphoto.printing.analysis.CheckKind.PASSPORT }
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(12.dp)) {
+                    Text(issue?.detail ?: "Check the photo before continuing.", Modifier.fillMaxWidth().padding(12.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             if (isLoading) {
                 Box(
                     modifier = Modifier
@@ -130,33 +139,37 @@ fun ReviewScreen(
                         }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Background", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = whiteBackgroundEnabled && whiteBackgroundAvailable,
-                            onCheckedChange = onWhiteBackgroundChange,
-                            enabled = whiteBackgroundAvailable,
-                            modifier = Modifier.semantics { contentDescription = "Background" },
-                        )
+                if (review.readyToPrint) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Background", Modifier.clickable(enabled = whiteBackgroundAvailable) { onWhiteBackgroundChange(!whiteBackgroundEnabled) }, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.size(6.dp))
+                            Switch(
+                                checked = whiteBackgroundEnabled && whiteBackgroundAvailable,
+                                onCheckedChange = onWhiteBackgroundChange,
+                                enabled = whiteBackgroundAvailable,
+                                modifier = Modifier.semantics { contentDescription = "Background" },
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Auto", Modifier.clickable { onAutoChange(!autoAdjust) }, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.size(6.dp))
+                            Switch(
+                                checked = autoAdjust,
+                                onCheckedChange = onAutoChange,
+                                modifier = Modifier.semantics { contentDescription = "Auto" },
+                            )
+                        }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Auto", style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = autoAdjust,
-                            onCheckedChange = onAutoChange,
-                            modifier = Modifier.semantics { contentDescription = "Auto" },
-                        )
+                    PhotoAdjustmentControls(adjustments, autoAdjust, onAdjustmentsChange)
+                    adjustmentError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
                     }
-                }
-                PhotoAdjustmentControls(adjustments, autoAdjust, onAdjustmentsChange)
-                adjustmentError?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall)
                 }
             }
             review?.checks?.forEach { check ->
@@ -187,7 +200,7 @@ fun ReviewScreen(
                     Spacer(Modifier.size(12.dp))
                     Column {
                         Text(
-                            text = check.label,
+                            text = check.kind.label,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = Ink,
@@ -216,7 +229,7 @@ fun ReviewScreen(
             }
             Button(
                 onClick = onContinue,
-                enabled = review?.cropPlan != null && bitmap != null && !isLoading && adjustmentsReady,
+                enabled = review?.readyToPrint == true && bitmap != null && !isLoading && adjustmentsReady,
                 modifier = Modifier.weight(1f),
             ) {
                 Text("Layout")

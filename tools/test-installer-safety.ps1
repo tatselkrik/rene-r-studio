@@ -7,7 +7,7 @@ $parseErrors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Join-Path $PSScriptRoot 'create-signed-installer.ps1'), [ref]$tokens, [ref]$parseErrors)
 if ($parseErrors.Count -ne 0) { throw 'The signing helper has PowerShell syntax errors.' }
-foreach ($name in @('Assert-InstallerDestinationAvailable', 'Move-InstallerWithoutOverwrite', 'Assert-ReleaseApkMetadata')) {
+foreach ($name in @('Invoke-WithSigningPassword', 'Assert-InstallerDestinationAvailable', 'Move-InstallerWithoutOverwrite', 'Assert-ReleaseApkMetadata')) {
     $definition = $ast.Find({ param($node)
         $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
     }, $true)
@@ -47,6 +47,16 @@ try {
     Assert-Rejected { Assert-ReleaseApkMetadata @($package, 'application-debuggable') '1.0.7' 11 } 'debuggable APK'
     Assert-Rejected { Assert-ReleaseApkMetadata @($package.Replace('com.idphoto.printing', 'other.app'), "application-label:'com.idphoto.printing'") '1.0.7' 11 } 'wrong package despite matching label'
     Assert-Rejected { Assert-ReleaseApkMetadata @($package.Replace(" versionCode='11'", '')) '1.0.7' 11 } 'missing build code'
+    $testName = 'STUDIO_TEST_' + [guid]::NewGuid().ToString('N')
+    $dummy = ConvertTo-SecureString 'dummy' -AsPlainText -Force
+    Invoke-WithSigningPassword $dummy $testName {
+        if ([Environment]::GetEnvironmentVariable($testName) -ne 'dummy') { throw 'Signer did not receive test variable.' }
+    }
+    if (Test-Path "Env:$testName") { throw 'Variable escaped signer.' }
+    Assert-Rejected { Invoke-WithSigningPassword $dummy $testName { throw 'Expected signing failure' } } 'failed signing'
+    if (Test-Path "Env:$testName") { throw 'Variable escaped failed signer.' }
+    $dummy.Dispose()
+    Write-Output 'PASS: temporary signing scope and failure cleanup.'
     Write-Output 'PASS: destination preservation, final-move collision, intact publication, and exact APK metadata checks (10 scenarios). No signing keys or release APKs accessed.'
 } finally {
     Get-ChildItem -LiteralPath $testDirectory -File | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Force }

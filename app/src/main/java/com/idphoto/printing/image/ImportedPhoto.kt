@@ -50,29 +50,33 @@ object PhotoImporter {
                     }
                 }
             }
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.path, bounds)
-            require(bounds.outWidth > 0 && bounds.outHeight > 0) {
-                "This file cannot be read as a photo. Try a JPEG or PNG."
-            }
-            val encoded = ImageSize(bounds.outWidth, bounds.outHeight)
-            val orientation = runCatching {
-                ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
-            }.getOrDefault(1)
-            var sample = 1
-            while (max(encoded.width, encoded.height) / sample > 1600) sample *= 2
-            val decoded = requireNotNull(BitmapFactory.decodeFile(file.path,
-                BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
-                })) { "This photo could not be opened." }
-            val preview = upright(decoded, orientation)
-            currentCoroutineContext().ensureActive()
-            ImportedPhoto(file, encoded, orientation, preview)
+            reopen(file)
         } catch (error: Throwable) {
             file.delete()
             throw error
         }
+    }
+
+    suspend fun reopen(file: File): ImportedPhoto = withContext(Dispatchers.IO) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) {
+            "This file cannot be read as a photo. Try a JPEG or PNG."
+        }
+        val encoded = ImageSize(bounds.outWidth, bounds.outHeight)
+        val orientation = runCatching {
+            ExifInterface(file).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)
+        }.getOrDefault(1)
+        var sample = 1
+        while (max(encoded.width, encoded.height) / sample > 1600) sample *= 2
+        val decoded = requireNotNull(BitmapFactory.decodeFile(file.path,
+            BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })) { "This photo could not be opened." }
+        val preview = upright(decoded, orientation)
+        currentCoroutineContext().ensureActive()
+        ImportedPhoto(file, encoded, orientation, preview)
     }
 
     /** Decode only the selected source region, keeping small faces at source resolution. */
@@ -99,12 +103,13 @@ object PhotoImporter {
     }
 
     /** The caller owns the returned bitmap; previews need no PNG encode/decode round trip. */
-    suspend fun cropBitmap(photo: ImportedPhoto, square: FloatRect, squareOnly: Boolean = true): Bitmap {
+    suspend fun cropBitmap(photo: ImportedPhoto, square: FloatRect, squareOnly: Boolean = true,
+                           targetWidth: Int? = null): Bitmap {
         var bitmap: Bitmap? = null
         try {
             return withContext(Dispatchers.IO) {
                 currentCoroutineContext().ensureActive()
-                decodeCrop(photo, square, squareOnly).also {
+                decodeCrop(photo, square, squareOnly, targetWidth).also {
                     bitmap = it
                     currentCoroutineContext().ensureActive()
                 }
@@ -116,7 +121,7 @@ object PhotoImporter {
     }
 
     @Suppress("DEPRECATION")
-    private fun decodeCrop(photo: ImportedPhoto, square: FloatRect, squareOnly: Boolean): Bitmap {
+    private fun decodeCrop(photo: ImportedPhoto, square: FloatRect, squareOnly: Boolean, targetWidth: Int?): Bitmap {
         require(square.width >= 1f && square.height >= 1f) { "Select a valid crop." }
         require(square.left >= 0 && square.top >= 0 && square.right <= photo.size.width + 0.01f && square.bottom <= photo.size.height + 0.01f) { "The crop must stay inside the photo." }
         val uprightCrop = if (squareOnly) ImportCrop.pixelSquare(photo.size, square) else square
@@ -131,8 +136,11 @@ object PhotoImporter {
             throw IllegalArgumentException("This photo format cannot be cropped on this phone. Try a JPEG or PNG.", error)
         }
         return try {
+            val longest = max(region.width(), region.height())
             var sample = 1
-            while (max(region.width(), region.height()) / sample > 2400) sample *= 2
+            if (targetWidth != null) {
+                sample = sampleForWidth(longest, targetWidth)
+            } else while (longest / sample > 2400) sample *= 2
             val decoded = requireNotNull(decoder.decodeRegion(region, BitmapFactory.Options().apply {
                 inSampleSize = sample
                 inPreferredConfig = Bitmap.Config.ARGB_8888
@@ -160,4 +168,12 @@ object PhotoImporter {
         if (result !== source) source.recycle()
         return result
     }
+}
+
+// Power-of-two sampling must never drop an otherwise sufficient crop below the print target.
+internal fun sampleForWidth(longest: Int, target: Int): Int {
+    require(longest > 0 && target > 0)
+    var sample = 1
+    while (longest / sample / 2 >= target) sample *= 2
+    return sample
 }

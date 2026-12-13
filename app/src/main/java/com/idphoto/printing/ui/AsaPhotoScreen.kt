@@ -1,11 +1,13 @@
 package com.idphoto.printing.ui
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -36,7 +38,6 @@ import com.idphoto.printing.core.PrintScale
 import com.idphoto.printing.image.AsaPhotoComposer
 import com.idphoto.printing.image.BackgroundWhitener
 import com.idphoto.printing.image.ImportedPhoto
-import com.idphoto.printing.image.PhotoAdjustmentProcessor
 import com.idphoto.printing.image.PhotoAdjustments
 import com.idphoto.printing.image.PhotoImporter
 import com.idphoto.printing.print.AsaSheetJpegGenerator
@@ -46,16 +47,17 @@ import com.idphoto.printing.print.PhotoColorTone
 import com.idphoto.printing.print.PrinterConnection
 import com.idphoto.printing.print.SheetJpegActions
 import com.idphoto.printing.print.createShareJpeg
+import com.idphoto.printing.print.withPrintFile
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class AsaStage { OPTIONS, EDIT, FRAMING, ADJUST, PREVIEW }
+private data class Slot(val file: File, val crop: FloatRect) : java.io.Serializable
 private data class AsaSource(val photo: ImportedPhoto, val crop: FloatRect)
 
 @Composable
@@ -63,39 +65,38 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val printer by connection.state.collectAsStateWithLifecycle()
-    var stage by remember { mutableStateOf(AsaStage.OPTIONS) }
-    var mode by remember { mutableStateOf(AsaMode.TOGETHER) }
+    var stage by rememberSaveable { mutableStateOf(AsaStage.OPTIONS) }
+    var mode by rememberSaveable { mutableStateOf(AsaMode.TOGETHER) }
+    var slots by rememberSaveable { mutableStateOf<List<Slot>>(emptyList()) }
+    var restoring by remember { mutableStateOf(slots.isNotEmpty()) }
+    var deferredUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     var photos by remember { mutableStateOf<List<AsaSource>>(emptyList()) }
-    var firstSide by remember { mutableStateOf(AsaSide.LEFT) }
-    var cameraOpen by remember { mutableStateOf(false) }
-    var captureIndex by remember { mutableIntStateOf(0) }
-    var framingIndex by remember { mutableIntStateOf(0) }
-    var pendingCapture by remember { mutableStateOf<CapturedPhoto?>(null) }
+    var firstSide by rememberSaveable { mutableStateOf(AsaSide.LEFT) }
+    var cameraOpen by rememberSaveable { mutableStateOf(false) }
+    var captureIndex by rememberSaveable { mutableIntStateOf(0) }
+    var framingIndex by rememberSaveable { mutableIntStateOf(0) }
+    var pendingCapture by rememberSaveable { mutableStateOf<CapturedPhoto?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var frame by remember { mutableStateOf<Bitmap?>(null) }
     val backgroundWhitener = remember { BackgroundWhitener() }
-    var whiteBackgroundEnabled by remember { mutableStateOf(true) }
+    var whiteBackgroundEnabled by rememberSaveable { mutableStateOf(true) }
     var whiteFrame by remember { mutableStateOf<Bitmap?>(null) }
     var whiteSource by remember { mutableStateOf<Bitmap?>(null) }
     var backgroundBusy by remember { mutableStateOf(false) }
     var backgroundError by remember { mutableStateOf<String?>(null) }
-    var adjustments by remember { mutableStateOf(PhotoAdjustments.NEUTRAL) }
-    var auto by remember { mutableStateOf(false) }
-    var edited by remember { mutableStateOf<Bitmap?>(null) }
-    var appliedSource by remember { mutableStateOf<Bitmap?>(null) }
-    var appliedSettings by remember { mutableStateOf<PhotoAdjustments?>(null) }
-    var appliedAuto by remember { mutableStateOf(false) }
-    var adjustmentError by remember { mutableStateOf<String?>(null) }
+    var adjustments by rememberSaveable { mutableStateOf(PhotoAdjustments.NEUTRAL) }
+    var auto by rememberSaveable { mutableStateOf(false) }
     val sourceBitmap = if (whiteBackgroundEnabled && whiteSource === frame) whiteFrame ?: frame else frame
-    val activeBitmap = if (appliedSource === sourceBitmap) edited ?: sourceBitmap else sourceBitmap
     val backgroundReady = !whiteBackgroundEnabled || (!backgroundBusy && whiteSource === frame && whiteFrame != null)
-    val adjustmentsReady = sourceBitmap != null && backgroundReady && appliedSource === sourceBitmap && appliedSettings == adjustments && appliedAuto == auto
+    val edits = rememberPhotoEdits(sourceBitmap, adjustments, auto)
+    val activeBitmap = edits.bitmap
+    val adjustmentsReady = backgroundReady && edits.ready
     val complete = photos.size == mode.photoCount
     val aspect = if (mode == AsaMode.TOGETHER) AsaLayout.PHOTO_ASPECT else AsaLayout.PERSON_ASPECT
     val workingFiles = remember { mutableListOf<File>() }
-    DisposableEffect(Unit) { onDispose { workingFiles.forEach { it.delete() } } }
+
     DisposableEffect(backgroundWhitener) { onDispose { backgroundWhitener.close() } }
 
     LaunchedEffect(frame) {
@@ -115,26 +116,6 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
         finally { backgroundBusy = false }
     }
 
-    LaunchedEffect(sourceBitmap, adjustments, auto) {
-        val source = sourceBitmap ?: return@LaunchedEffect
-        adjustmentError = null
-        val manual = adjustments
-        val automatic = auto
-        try {
-            if (automatic || manual != PhotoAdjustments.NEUTRAL) delay(80)
-            val result = withContext(Dispatchers.Default) {
-                val settings = if (automatic) PhotoAdjustmentProcessor.automatic(source,
-                    AsaCrop.fit(ImageSize(source.width, source.height)), ImageSize(source.width, source.height)) else manual
-                if (settings == PhotoAdjustments.NEUTRAL) source else PhotoAdjustmentProcessor.apply(source, settings)
-            }
-            edited = result
-            appliedSource = source
-            appliedSettings = manual
-            appliedAuto = automatic
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { adjustmentError = "Adjustments could not be applied. Switch Auto on and off to reset." }
-    }
-
     fun work(action: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -150,11 +131,10 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
 
     fun reset() {
         photos = emptyList()
+        slots = emptyList()
         frame = null
         whiteFrame = null
         whiteSource = null
-        edited = null
-        appliedSource = null
         firstSide = AsaSide.LEFT
         workingFiles.forEach { it.delete() }
         workingFiles.clear()
@@ -176,6 +156,7 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
             updated += source
         }
         photos = updated
+        slots = updated.map { Slot(it.photo.file, it.crop) }
         frame = null
         cameraOpen = false
         stage = AsaStage.EDIT
@@ -184,12 +165,34 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     val picker = rememberLauncherForActivityResult(OpenPhotoContract()) { uri ->
         if (uri != null) {
             cameraOpen = false
-            openPhoto(uri, captureIndex)
+            if (restoring) deferredUri = uri else openPhoto(uri, captureIndex)
         }
     }
 
+    LaunchedEffect(Unit) {
+        if (restoring) {
+            try {
+                photos = slots.map { slot ->
+                    workingFiles += slot.file
+                    AsaSource(PhotoImporter.reopen(slot.file), slot.crop)
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                stage = AsaStage.EDIT
+                captureIndex = 0
+                reset()
+                error = "Reopen the photos to continue. Camera originals are in Downloads."
+            } finally { restoring = false }
+            deferredUri?.let { deferredUri = null; openPhoto(it, captureIndex) }
+        }
+    }
+    if (restoring) {
+        CircularProgressIndicator(Modifier.safeDrawingPadding())
+        return
+    }
+
     pendingCapture?.let { capture ->
-        SaveCaptureScreen(capture) { savedUri ->
+        SaveCaptureScreen(capture, onLater = { pendingCapture = null; onBack() }) { savedUri ->
             pendingCapture = null
             openPhoto(savedUri, captureIndex, capture)
             capture.file.delete()
@@ -204,7 +207,6 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     if (cameraOpen) {
         BackHandler { if (!busy) closeCamera() }
         CaptureScreen(printer, onCaptured = { capture ->
-            workingFiles += capture.file
             cameraOpen = false
             pendingCapture = capture
         }, onPrinterSetup = ::closeCamera, onChoosePhoto = { picker.launch(Unit) },
@@ -226,10 +228,11 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     BackHandler { if (!busy) back() }
 
     fun updateCrop(index: Int, crop: FloatRect) {
+        slots = slots.mapIndexed { i, slot -> if (i == index) slot.copy(crop = crop) else slot }
         photos = photos.mapIndexed { i, source -> if (i == index) source.copy(crop = crop) else source }
     }
 
-    fun prepareFrame() = work {
+    fun prepareFrame(restore: Boolean = false) = work {
         val decoded = mutableListOf<Bitmap>()
         try {
             check(complete)
@@ -239,17 +242,25 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
             val composed = withContext(Dispatchers.Default) { AsaPhotoComposer.compose(decoded, firstSide) }
             currentCoroutineContext().ensureActive()
             frame = composed
-            whiteBackgroundEnabled = true
-            adjustments = PhotoAdjustments.NEUTRAL
-            auto = false
-            stage = AsaStage.ADJUST
+            if (!restore) {
+                whiteBackgroundEnabled = true
+                adjustments = PhotoAdjustments.NEUTRAL
+                auto = false
+                stage = AsaStage.ADJUST
+            }
         } finally { decoded.forEach { it.recycle() } }
+    }
+
+    LaunchedEffect(Unit) {
+        if (frame == null && complete && (stage == AsaStage.ADJUST || stage == AsaStage.PREVIEW)) {
+            prepareFrame(restore = true)
+        }
     }
 
     Column(Modifier.fillMaxSize().background(CanvasCream).safeDrawingPadding().padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
         Text(if (stage == AsaStage.FRAMING) "Adjust framing" else if (stage == AsaStage.ADJUST) "Adjust Photo"
-            else if (stage == AsaStage.PREVIEW) "ASA Print Preview" else "ASA", style = MaterialTheme.typography.headlineMedium)
+            else if (stage == AsaStage.PREVIEW) "ASA Print Preview" else "ASA", style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
         Text("Four 3 × 2 photos · 5 × 7 paper", style = MaterialTheme.typography.bodyMedium, color = Muted)
         Spacer(Modifier.height(12.dp))
 
@@ -259,7 +270,7 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Button({ reset(); mode = AsaMode.TOGETHER; captureIndex = 0; stage = AsaStage.EDIT; cameraOpen = true },
                         Modifier.fillMaxWidth().height(60.dp)) { Text("Together") }
-                    Text("Take one photo of both people.", Modifier.padding(8.dp), color = Muted)
+                    Text("Take or open one photo of both people.", Modifier.padding(8.dp), color = Muted)
                     Spacer(Modifier.height(16.dp))
                     Button({ reset(); mode = AsaMode.SEPARATE; captureIndex = 0; stage = AsaStage.EDIT },
                         Modifier.fillMaxWidth().height(60.dp)) { Text("Separately") }
@@ -271,7 +282,8 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (stage == AsaStage.FRAMING && mode == AsaMode.SEPARATE) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("First photo", "Second photo").forEachIndexed { index, label ->
+                            AsaLayout.sourceOrder(firstSide).forEach { index ->
+                                val label = "Photo ${index + 1}"
                                 FilterChip(framingIndex == index, { framingIndex = index }, { Text(label) }, enabled = !busy)
                             }
                         }
@@ -288,22 +300,23 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                         OutlinedButton({ updateCrop(framingIndex, AsaCrop.fit(selected.photo.size, aspect)) },
                             Modifier.fillMaxWidth(), enabled = !busy) { Text("Auto fit") }
                     } else {
-                        if (mode == AsaMode.SEPARATE) AsaPositionControls(firstSide, !busy) { firstSide = it }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            repeat(mode.photoCount) { index ->
-                                OutlinedButton({ captureIndex = index; cameraOpen = true }, Modifier.weight(1f),
-                                    enabled = !busy && index <= photos.size) {
-                                    Text(if (mode == AsaMode.TOGETHER) if (complete) "Retake" else "Take Photo"
-                                        else "${if (index < photos.size) "Retake" else "Take"} ${index + 1}")
+                        val order = if (mode == AsaMode.SEPARATE) AsaLayout.sourceOrder(firstSide) else listOf(0)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            order.forEach { index ->
+                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    if (mode == AsaMode.SEPARATE) Text("Photo ${index + 1}", color = PineDark,
+                                        style = MaterialTheme.typography.titleSmall)
+                                    val available = !busy && index <= photos.size
+                                    val suffix = if (mode == AsaMode.SEPARATE) " ${index + 1}" else " Photo"
+                                    Button({ captureIndex = index; cameraOpen = true }, Modifier.fillMaxWidth(),
+                                        enabled = available) { Text((if (index < photos.size) "Retake" else "Take") + suffix) }
+                                    OutlinedButton({ captureIndex = index; picker.launch(Unit) }, Modifier.fillMaxWidth(),
+                                        enabled = available) { Text("Open$suffix") }
                                 }
                             }
                         }
-                        if (mode == AsaMode.SEPARATE) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            repeat(mode.photoCount) { index ->
-                                OutlinedButton({ captureIndex = index; picker.launch(Unit) }, Modifier.weight(1f),
-                                    enabled = !busy && index <= photos.size) { Text("Open ${index + 1}") }
-                            }
-                        }
+                        if (mode == AsaMode.SEPARATE) OutlinedButton({ firstSide = firstSide.opposite },
+                            Modifier.fillMaxWidth(), enabled = !busy) { Text("Swap sides") }
                         OutlinedButton({ framingIndex = 0; stage = AsaStage.FRAMING }, Modifier.fillMaxWidth(),
                             enabled = !busy && complete) { Text("Adjust framing") }
                         if (photos.any { it.crop.width < (if (mode == AsaMode.TOGETHER) 900 else 450) || it.crop.height < 600 })
@@ -318,12 +331,14 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                 Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Background")
+                            Text("Background", Modifier.clickable(enabled = !busy) { whiteBackgroundEnabled = !whiteBackgroundEnabled }, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.size(6.dp))
                             Switch(whiteBackgroundEnabled, { whiteBackgroundEnabled = it }, enabled = !busy,
                                 modifier = Modifier.semantics { contentDescription = "Background" })
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Auto")
+                            Text("Auto", Modifier.clickable(enabled = !busy) { adjustments = PhotoAdjustments.NEUTRAL; auto = !auto }, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(Modifier.size(6.dp))
                             Switch(auto, { adjustments = PhotoAdjustments.NEUTRAL; auto = it }, enabled = !busy,
                                 modifier = Modifier.semantics { contentDescription = "Auto" })
                         }
@@ -331,7 +346,7 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                     if (backgroundBusy && whiteBackgroundEnabled) Text("Preparing white background…", style = MaterialTheme.typography.bodySmall, color = Muted)
                     if (whiteBackgroundEnabled) backgroundError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     PhotoAdjustmentControls(adjustments, auto || busy) { adjustments = it }
-                    adjustmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             }
             AsaStage.PREVIEW -> {
@@ -357,39 +372,25 @@ fun AsaPhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(::back, Modifier.weight(1f).height(48.dp), enabled = !busy) { Text("Back") }
+            OutlinedButton(::back, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy) { Text("Back") }
             when (stage) {
                 AsaStage.OPTIONS -> Unit
-                AsaStage.EDIT -> Button(::prepareFrame, Modifier.weight(1f).height(48.dp), enabled = !busy && complete) { Text("Preview") }
-                AsaStage.FRAMING -> Button({ stage = AsaStage.EDIT }, Modifier.weight(1f).height(48.dp), enabled = !busy) { Text("Done") }
-                AsaStage.ADJUST -> Button({ stage = AsaStage.PREVIEW }, Modifier.weight(1f).height(48.dp),
-                    enabled = !busy && adjustmentsReady) { Text("Preview") }
+                AsaStage.EDIT -> Button({ prepareFrame() }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy && complete) { Text("Adjust") }
+                AsaStage.FRAMING -> Button({ stage = AsaStage.EDIT }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy) { Text("Done") }
+                AsaStage.ADJUST -> Button({ stage = AsaStage.PREVIEW }, Modifier.weight(1f).heightIn(min = 48.dp),
+                    enabled = !busy && adjustmentsReady) { Text("Print preview") }
                 AsaStage.PREVIEW -> Button({ work {
                     if (connection.state.value.profile == null) connection.refresh()
                     val profile = connection.state.value.profile ?: error(connection.state.value.message)
                     val paper = connection.state.value.paperType
                     message = withContext(Dispatchers.IO) {
-                        val jpeg = AsaSheetJpegGenerator.generate(File(context.cacheDir, "print/asa-direct.jpg"),
-                            requireNotNull(activeBitmap), PrintScale.L15150_RC_WOVEN_MATTE, PhotoColorTone.DIRECT_PRINT_WARM)
-                        DirectIppPrinter.printJpeg(profile, jpeg, "ASA four 3x2 photos", paper).message
+                        withPrintFile(context.cacheDir) { job ->
+                            val jpeg = AsaSheetJpegGenerator.generate(job,
+                                requireNotNull(activeBitmap), PrintScale.L15150_RC_WOVEN_MATTE, PhotoColorTone.DIRECT_PRINT_WARM)
+                            DirectIppPrinter.printJpeg(profile, jpeg, "ASA four 3x2 photos", paper).message
+                        }
                     }
-                } }, Modifier.weight(1f).height(48.dp), enabled = !busy && !printer.checking && adjustmentsReady) { Text("Print") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AsaPositionControls(firstSide: AsaSide, enabled: Boolean, onChange: (AsaSide) -> Unit) {
-    Column {
-        listOf("First photo" to firstSide, "Second photo" to firstSide.opposite).forEachIndexed { index, (label, current) ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, Modifier.weight(1f))
-                AsaSide.entries.forEach { side ->
-                    FilterChip(current == side, { onChange(if (index == 0) side else side.opposite) },
-                        { Text(if (side == AsaSide.LEFT) "Left" else "Right") }, enabled = enabled,
-                        modifier = Modifier.semantics { contentDescription = "$label ${side.name.lowercase()}" })
-                }
+                } }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy && !printer.checking && adjustmentsReady) { Text(if (printer.profile == null) "Retry print" else "Print") }
             }
         }
     }

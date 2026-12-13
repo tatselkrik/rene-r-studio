@@ -45,7 +45,11 @@ class EpsonPrinterDiscoveryTest {
         }
         assertTrue(states.first().message.contains("timed out"))
         assertFalse(states.first().checking)
-        assertEquals(profile, states.last().profile)
+        assertNull(states.last().profile)
+        assertNull(stored)
+        assertEquals(profile, states.last().candidate)
+        connection.confirm(profile)
+        assertEquals(profile, connection.state.value.profile)
         assertEquals(profile, stored)
     }
 }

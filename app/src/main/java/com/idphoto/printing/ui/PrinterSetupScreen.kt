@@ -93,7 +93,7 @@ fun PrinterSetupScreen(printerConnection: PrinterConnection, onBack: () -> Unit)
             textAlign = TextAlign.Center,
         )
         Text(
-            text = "The app connects automatically. Use this page if a secure connection needs attention.",
+            text = "Verify a new printer once. A saved printer reconnects automatically.",
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.bodyMedium,
             color = Muted,
@@ -107,6 +107,27 @@ fun PrinterSetupScreen(printerConnection: PrinterConnection, onBack: () -> Unit)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            connectionState.candidate?.let { found ->
+                val replacing = profile?.certificateSha256 != null
+                Surface(color = if (replacing) MaterialTheme.colorScheme.errorContainer else Mint,
+                    shape = RoundedCornerShape(16.dp)) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (replacing) "Printer certificate changed" else "Verify this printer",
+                            style = MaterialTheme.typography.titleMedium)
+                        Text("Epson L15150 · ${found.addressLabel}")
+                        Text("Compare this SHA-256 fingerprint with the printer certificate from a trusted device. Cancel if you cannot verify it.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(requireNotNull(found.certificateSha256).uppercase().chunked(8).joinToString(" "),
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodyMedium)
+                        if (replacing) Text("Confirming replaces your saved printer.")
+                        Button({ startWork { printerConnection.confirm(found); "Printer verified." } },
+                            Modifier.fillMaxWidth(), enabled = !working) { Text("Fingerprints match") }
+                        OutlinedButton({ scope.launch { printerConnection.dismiss(found); statusMessage = null } },
+                            Modifier.fillMaxWidth(), enabled = !working) { Text("Cancel") }
+                    }
+                }
+            }
             Text("Paper type", style = MaterialTheme.typography.titleMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 PaperType.entries.forEach { paper ->
@@ -114,7 +135,7 @@ fun PrinterSetupScreen(printerConnection: PrinterConnection, onBack: () -> Unit)
                         selected = connectionState.paperType == paper,
                         onClick = { scope.launch { printerConnection.selectPaper(paper) } },
                         enabled = !working, modifier = Modifier.weight(1f),
-                        label = { Text(paper.label) },
+                        label = { Text(if (connectionState.paperType == paper) "✓ ${paper.label}" else paper.label) },
                     )
                 }
             }
@@ -129,7 +150,7 @@ fun PrinterSetupScreen(printerConnection: PrinterConnection, onBack: () -> Unit)
                             profile == null -> "No Direct Printer Saved"
                             connectionState.profile != null -> "Direct Printer Ready"
                             profile?.certificateSha256.isNullOrBlank() -> "Secure Reconnect Required"
-                            else -> "Compatible Direct Format Not Found"
+                            else -> "Saved printer offline"
                         },
                         modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.titleMedium,
@@ -196,12 +217,8 @@ fun PrinterSetupScreen(printerConnection: PrinterConnection, onBack: () -> Unit)
                         val found = EpsonPrinterDiscovery.find(context)
                         address = found.probeAddress
                         val connected = printerConnection.connect(found.probeAddress)
-                        profile = connected
-                        if (connected.useTls) {
-                            "Connected securely to ${connected.displayName}."
-                        } else {
-                            "Connected to ${connected.displayName}."
-                        }
+                        if (printerConnection.state.value.profile == connected) "Printer verified."
+                        else "Review the certificate before connecting."
                     }
                 },
                 enabled = !working,
@@ -210,8 +227,6 @@ fun PrinterSetupScreen(printerConnection: PrinterConnection, onBack: () -> Unit)
             ) {
                 Text(
                     text = "Find Printer Automatically",
-                    maxLines = 1,
-                    softWrap = false,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -230,13 +245,8 @@ fun PrinterSetupScreen(printerConnection: PrinterConnection, onBack: () -> Unit)
                 onClick = {
                     startWork {
                         val connected = printerConnection.connect(address)
-                        profile = connected
-                        address = connected.addressLabel
-                        if (connected.useTls) {
-                            "Connected securely to ${connected.displayName}."
-                        } else {
-                            "Connected to ${connected.displayName}."
-                        }
+                        if (printerConnection.state.value.profile == connected) "Printer verified."
+                        else "Review the certificate before connecting."
                     }
                 },
                 enabled = !working && address.isNotBlank(),

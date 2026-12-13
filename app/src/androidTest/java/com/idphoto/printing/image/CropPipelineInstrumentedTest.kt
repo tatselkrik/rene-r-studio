@@ -56,6 +56,18 @@ class CropPipelineInstrumentedTest {
         return PhotoImporter.open(context, Uri.fromFile(source)).also { opened += it }
     }
 
+    @Test fun landscapeExportUsesOriginalDetailInsteadOfSmallPreview() = runBlocking {
+        val source = photo(1, 2800, 2000)
+        val full = FloatRect(0f, 0f, 2800f, 2000f)
+        val preview = PhotoImporter.cropBitmap(source, full, false, targetWidth = 800)
+        val export = PhotoImporter.cropBitmap(source, full, false, targetWidth = 2100)
+        try {
+            assertEquals(1400, preview.width)
+            assertEquals(2800, export.width)
+            assertEquals(2000, export.height)
+        } finally { preview.recycle(); export.recycle() }
+    }
+
     @Test fun fullCropsKeepAllEightExifOrientations() = runBlocking {
         val colors = intArrayOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW)
         val orders = arrayOf(intArrayOf(0,1,2,3), intArrayOf(1,0,3,2), intArrayOf(3,2,1,0),
@@ -126,6 +138,7 @@ class CropPipelineInstrumentedTest {
         photo(8).file.copyTo(original)
         val saved = GalleryPhotoStore.save(context, original)
         try {
+            assertEquals(saved, GalleryPhotoStore.save(context, original))
             assertArrayEquals(original.readBytes(), requireNotNull(context.contentResolver.openInputStream(saved)).use { it.readBytes() })
             requireNotNull(context.contentResolver.query(saved, arrayOf(
                 MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH,

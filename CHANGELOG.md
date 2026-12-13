@@ -2,7 +2,11 @@
 
 Version milestones are listed below; intermediate development and validation builds are consolidated under their version. Dates use Philippine local time. Versions 1.0.0–1.0.2 are historical Git tags; GitHub APK releases begin at 1.0.3. Earlier notes describe the behavior at the time, including the Rene'R ID Print name and the former Save action.
 
-Entries dated October 28 record source and documentation publication of local builds prepared on October 27. Signed APKs and checksums remain local. Physical-test limitations are retained below.
+Entries dated October 28 record source and documentation publication of local builds prepared on October 27. Installers for those October 28 updates were kept local. Physical-test limitations are retained below.
+
+## 1.0.16 - 2026-12-13
+
+[Download v1.0.16](https://github.com/tatselkrik/rene-r-studio/releases/tag/v1.0.16) · Build 20. Adds direct mode selection, ASA Swap sides with aligned controls, clearer Single checks, interrupted editing recovery and deferred saving. Landscape exports use the source crop. New printer identities require confirmation. Temporary job cleanup, scoped signing credentials and Gradle 9.9.4 are included. The default installer is universal with an optional ARM64 build. The existing calibration, eight layouts, camera guides and original Downloads files are preserved. Physical phone and printer verification remain pending. See the [user guide](docs/user-guide-v1.0.16.md).
 
 ## 1.0.15 - 2026-11-08
 

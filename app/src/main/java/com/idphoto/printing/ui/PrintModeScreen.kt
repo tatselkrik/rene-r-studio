@@ -1,6 +1,9 @@
 package com.idphoto.printing.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -12,16 +15,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun PrintModeScreen(onIdPhoto: () -> Unit, onLandscape: () -> Unit, onPrinterSetup: () -> Unit) {
-    Column(Modifier.fillMaxSize().background(CanvasCream).safeDrawingPadding().padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+fun PrintModeScreen(retryPending: (() -> Unit)?, onIdPhoto: () -> Unit, onAsa: () -> Unit, onLandscape: () -> Unit, onPrinterSetup: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(CanvasCream).safeDrawingPadding()
+        .verticalScroll(rememberScrollState()).padding(22.dp),
         verticalArrangement = Arrangement.Center) {
-        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(28.dp))
-        Button(onIdPhoto, Modifier.fillMaxWidth().height(60.dp)) { Text("ID Photo") }
-        Spacer(Modifier.height(12.dp))
-        Button(onLandscape, Modifier.fillMaxWidth().height(60.dp)) { Text("Landscape Photo") }
-        Spacer(Modifier.height(28.dp))
-        OutlinedButton(onPrinterSetup, Modifier.fillMaxWidth().height(50.dp)) { Text("Printer Setup") }
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.headlineLarge,
+            fontWeight = FontWeight.Bold, color = PineDark)
+        Text("Choose a photo format", color = Muted, modifier = Modifier.padding(top = 4.dp, bottom = 24.dp))
+        if (retryPending != null) Button(retryPending, Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+            Text("Retry saving photo to Downloads")
+        }
+        ModeChoice("Single ID", "Square and passport photos", onIdPhoto)
+        ModeChoice("ASA", "Two people · four 3 × 2 prints", onAsa)
+        ModeChoice("Landscape Photo", "7 × 5 · bordered or borderless", onLandscape)
+        Spacer(Modifier.height(14.dp))
+        OutlinedButton(onPrinterSetup, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Printer Setup") }
+    }
+}
+
+@Composable
+private fun ModeChoice(title: String, detail: String, action: () -> Unit) {
+    Surface(onClick = action, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        shape = RoundedCornerShape(20.dp), color = WarmWhite,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = PineDark)
+                Text(detail, style = MaterialTheme.typography.bodyMedium, color = Muted)
+            }
+            Text("›", style = MaterialTheme.typography.headlineMedium, color = Pine)
+        }
     }
 }

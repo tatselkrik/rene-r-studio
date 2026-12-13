@@ -1,10 +1,21 @@
 [CmdletBinding()]
 param(
     [switch]$UsePreparedApk,
+    [switch]$Arm64,
     [switch]$InitializeAutomaticSigning
 )
 
 $ErrorActionPreference = "Stop"
+
+function Invoke-WithSigningPassword([securestring]$Secret, [string]$Variable, [scriptblock]$Action) {
+    if (Test-Path "Env:$Variable") { throw "Unexpected inherited credential." }
+    try {
+        Set-Item -Path "Env:$Variable" -Value ([System.Net.NetworkCredential]::new('', $Secret).Password)
+        & $Action
+    } finally {
+        Remove-Item -Path "Env:$Variable" -ErrorAction SilentlyContinue
+    }
+}
 
 function Assert-InstallerDestinationAvailable([string]$Path) {
     if (Test-Path -LiteralPath $Path) {
@@ -49,7 +60,8 @@ if ($null -eq $versionMatch -or $null -eq $codeMatch) {
 $versionName = $versionMatch.Matches[0].Groups[1].Value
 $versionCode = [int]$codeMatch.Matches[0].Groups[1].Value
 $releaseDirectory = Join-Path $projectRoot "release"
-$signedApk = Join-Path $releaseDirectory "ReneR-Studio-v$versionName.apk"
+$suffix = if ($Arm64) { '-arm64' } else { '' }
+$signedApk = Join-Path $releaseDirectory "ReneR-Studio-v$versionName$suffix.apk"
 # Fail before a build or key access can disturb an already tested version.
 Assert-InstallerDestinationAvailable $signedApk
 $stagingDirectory = $null
@@ -70,6 +82,18 @@ if ($UsePreparedApk) {
         throw "The prepared APK changed after verification. Ask Codex to verify the build again."
     }
 }
+if (Test-Path "Env:$passwordVariable") { throw "Use a clean shell without inherited signing credentials." }
+$env:JAVA_HOME = $androidStudioJbr
+if (-not $UsePreparedApk) {
+    Push-Location $projectRoot
+    try {
+        $buildArgs = @('assembleRelease')
+        if ($Arm64) { $buildArgs += '-PstudioArm64=true' }
+        & ".\gradlew.bat" @buildArgs
+        if ($LASTEXITCODE -ne 0) { throw "The release build failed." }
+    } finally { Pop-Location }
+}
+$securePassword = $null
 if ($InitializeAutomaticSigning) {
     if (Test-Path -LiteralPath $keystoreDirectory) {
         throw "Automatic signing already has local state. Refusing to replace or regenerate it."
@@ -99,22 +123,11 @@ if ($InitializeAutomaticSigning) {
         -not (Test-Path -LiteralPath $certificatePath)) {
         throw "Automatic signing files are missing. Restore them; do not generate a replacement identity."
     }
-    try {
-        $securePassword = (Get-Content -LiteralPath $passwordPath -Raw).Trim() | ConvertTo-SecureString
-        $password = [System.Net.NetworkCredential]::new('', $securePassword).Password
-    } catch {
-        throw "Automatic signing could not unlock the key under this Windows account. No key was changed."
-    }
 }
 
 try {
-    Set-Item -Path "Env:$passwordVariable" -Value $password
-    $env:JAVA_HOME = $androidStudioJbr
-    if ([string]::IsNullOrWhiteSpace($env:GRADLE_USER_HOME)) {
-        $env:GRADLE_USER_HOME = Join-Path $env:USERPROFILE ".gradle"
-    }
-
     if ($InitializeAutomaticSigning) {
+        Set-Item -Path "Env:$passwordVariable" -Value $password
         & $keytool -genkeypair -v `
             -keystore $keystorePath `
             -alias $keyAlias `
@@ -136,16 +149,9 @@ try {
             Set-Content -LiteralPath $certificatePath -Encoding ASCII
     }
 
-    if (-not $UsePreparedApk) {
-        Push-Location $projectRoot
-        try {
-            & ".\gradlew.bat" assembleRelease
-            if ($LASTEXITCODE -ne 0) {
-                throw "The release build failed."
-            }
-        } finally {
-            Pop-Location
-        }
+    if ($InitializeAutomaticSigning) {
+        Remove-Item -Path "Env:$passwordVariable"
+        $password = $null
     }
 
     $sdkLine = Select-String -Path (Join-Path $projectRoot "local.properties") `
@@ -173,6 +179,11 @@ try {
         throw "The APK metadata could not be read."
     }
     Assert-ReleaseApkMetadata $badging $versionName $versionCode
+    $abis = @($badging | Where-Object { $_ -match '^native-code:' }) -join ''
+    if ($abis -notmatch "'arm64-v8a'" -or ($Arm64 -and $abis.Trim() -ne "native-code: 'arm64-v8a'") -or
+        (-not $Arm64 -and ($abis -notmatch "'armeabi-v7a'" -or $abis -notmatch "'x86'" -or $abis -notmatch "'x86_64'"))) {
+        throw "Unexpected installer architecture. Check the selected build."
+    }
     New-Item -ItemType Directory -Force -Path $releaseDirectory | Out-Null
     $stagingDirectory = Join-Path $releaseDirectory (".signing-" + [guid]::NewGuid().ToString('N'))
     $alignedApk = Join-Path $stagingDirectory "aligned-unsigned.apk"
@@ -181,24 +192,27 @@ try {
     $stagingCreated = $true
 
     & (Join-Path $buildToolsDirectory.FullName "zipalign.exe") `
-        -f -p 4 $unsignedApk $alignedApk
+        -f -P 16 4 $unsignedApk $alignedApk
     if ($LASTEXITCODE -ne 0) {
         throw "The installer could not be aligned."
     }
 
-    & (Join-Path $buildToolsDirectory.FullName "apksigner.bat") sign `
-        --ks $keystorePath `
-        --ks-key-alias $keyAlias `
-        --ks-pass "env:$passwordVariable" `
-        --key-pass "env:$passwordVariable" `
-        --min-sdk-version 23 `
-        --v1-signing-enabled true `
-        --v2-signing-enabled true `
-        --v3-signing-enabled true `
-        --out $candidateApk `
-        $alignedApk
-    if ($LASTEXITCODE -ne 0) {
-        throw "The saved automatic signing credential could not sign the installer. Preserve the key and restore its matching credential."
+    if (-not $InitializeAutomaticSigning) {
+        $securePassword = (Get-Content -LiteralPath $passwordPath -Raw).Trim() | ConvertTo-SecureString
+    }
+    Invoke-WithSigningPassword $securePassword $passwordVariable {
+        & (Join-Path $buildToolsDirectory.FullName "apksigner.bat") sign `
+            --ks $keystorePath `
+            --ks-key-alias $keyAlias `
+            --ks-pass "env:$passwordVariable" `
+            --key-pass "env:$passwordVariable" `
+            --min-sdk-version 23 `
+            --v1-signing-enabled true `
+            --v2-signing-enabled true `
+            --v3-signing-enabled true `
+            --out $candidateApk `
+            $alignedApk
+        if ($LASTEXITCODE -ne 0) { throw "Signing failed. Preserve the key and restore its matching credential." }
     }
 
     $verification = & (Join-Path $buildToolsDirectory.FullName "apksigner.bat") verify `

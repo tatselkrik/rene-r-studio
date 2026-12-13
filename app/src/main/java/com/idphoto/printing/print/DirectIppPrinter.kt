@@ -345,6 +345,7 @@ object DirectIppPrinter {
             connection.hostnameVerifier = HostnameVerifier { _, _ -> true }
             connection.connectTimeout = 8_000
             connection.readTimeout = 8_000
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "GET"
             connection.connect()
             val certificate = connection.serverCertificates.firstOrNull() as? X509Certificate

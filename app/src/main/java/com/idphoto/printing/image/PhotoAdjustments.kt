@@ -11,7 +11,7 @@ data class PhotoAdjustments(
     val vibrance: Float = 0f,
     val saturation: Float = 0f,
     val temperature: Float = 0f,
-) {
+) : java.io.Serializable {
     init {
         require(listOf(brightness, contrast, vibrance, saturation, temperature).all {
             it.isFinite() && it in -1f..1f

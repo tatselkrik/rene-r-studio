@@ -1,7 +1,6 @@
 package com.idphoto.printing.analysis
 
-import android.content.Context
-import android.net.Uri
+import android.graphics.Bitmap
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
 import com.google.mlkit.vision.face.FaceDetection
@@ -28,8 +27,14 @@ enum class CheckStatus {
     FAIL,
 }
 
+enum class CheckKind(val label: String) {
+    PERSON("One person"), EYES("Eyes detected"), OPEN("Eyes open"), HEAD("Head position"),
+    FRAME("Framing"), SQUARE("Face inside square"), PASSPORT("Face inside passport crop"),
+    RESOLUTION("Print resolution"), BLUR("Blur")
+}
+
 data class ReviewCheck(
-    val label: String,
+    val kind: CheckKind,
     val status: CheckStatus,
     val detail: String,
 )
@@ -47,8 +52,7 @@ data class PhotoReview(
         readyToPrint && (combination.passportCount == 0 || passportFaceFits)
 }
 
-class PhotoAnalyzer(context: Context) : Closeable {
-    private val appContext = context.applicationContext
+class PhotoAnalyzer : Closeable {
     private val detector: FaceDetector = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -57,16 +61,14 @@ class PhotoAnalyzer(context: Context) : Closeable {
             .build(),
     )
 
-    suspend fun findFaces(bitmap: android.graphics.Bitmap): List<FloatRect> =
-        detector.processAwait(InputImage.fromBitmap(bitmap, 0)).map {
-            val bounds = it.boundingBox
-            FloatRect(bounds.left.toFloat(), bounds.top.toFloat(), bounds.right.toFloat(), bounds.bottom.toFloat())
-        }.sortedBy { it.left }
-
-    suspend fun analyze(uri: Uri, cameraSquare: FloatRect, allowLowResolution: Boolean = false): PhotoReview {
+    suspend fun analyze(bitmap: Bitmap, cameraSquare: FloatRect, allowLowResolution: Boolean = false): PhotoReview {
         return try {
-            val image = InputImage.fromFilePath(appContext, uri)
-            val faces = detector.processAwait(image)
+            val image = InputImage.fromBitmap(bitmap, 0)
+            val faces = detector.processAwait(image).filter {
+                val box = it.boundingBox
+                FaceCropFit.intersects(cameraSquare, FloatRect(box.left.toFloat(), box.top.toFloat(),
+                    box.right.toFloat(), box.bottom.toFloat()))
+            }
             buildReview(image, faces, cameraSquare, allowLowResolution)
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -100,8 +102,8 @@ class PhotoAnalyzer(context: Context) : Closeable {
             abs(singleFace.headEulerAngleY) <= 12f &&
             abs(singleFace.headEulerAngleZ) <= 8f
         val eyesOpen = singleFace?.let(::eyesAppearOpen) ?: false
-        val framingReliable = cropPlan?.framingReliable == true
-        val resolutionSufficient = cropPlan?.resolutionSufficient == true
+        val framingReliable = cropPlan.framingReliable
+        val resolutionSufficient = cropPlan.resolutionSufficient
         val faceBounds = singleFace?.boundingBox?.let {
             FloatRect(it.left.toFloat(), it.top.toFloat(), it.right.toFloat(), it.bottom.toFloat())
         }
@@ -112,7 +114,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
 
         val checks = listOf(
             ReviewCheck(
-                label = "One person",
+                kind = CheckKind.PERSON,
                 status = passFail(exactlyOneFace),
                 detail = when (faces.size) {
                     0 -> "No face found. Reframe or choose a clearer photo with the face inside the square."
@@ -121,7 +123,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Eyes detected",
+                kind = CheckKind.EYES,
                 status = passFail(eyesFound),
                 detail = if (eyesFound) {
                     "Both eye landmarks are clearly visible."
@@ -130,7 +132,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Eyes open",
+                kind = CheckKind.OPEN,
                 status = passFail(eyesOpen),
                 detail = if (eyesOpen) {
                     "No obvious closed-eye result."
@@ -139,7 +141,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Head position",
+                kind = CheckKind.HEAD,
                 status = passFail(poseAcceptable),
                 detail = if (poseAcceptable) {
                     "Head angle is within the accepted limit."
@@ -148,7 +150,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Framing",
+                kind = CheckKind.FRAME,
                 status = passFail(framingReliable),
                 detail = if (framingReliable) {
                     "The 2×2 crop matches the selected square. The 35×45 crop trims only left and right."
@@ -157,7 +159,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Face inside square",
+                kind = CheckKind.SQUARE,
                 status = passFail(squareFaceFits),
                 detail = if (squareFaceFits) {
                     "The detected face and both eyes fit inside the square crop."
@@ -166,7 +168,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Face inside passport crop",
+                kind = CheckKind.PASSPORT,
                 status = passFail(passportFaceFits),
                 detail = if (passportFaceFits) {
                     "The detected face and both eyes fit inside the narrower passport crop."
@@ -175,7 +177,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Print resolution",
+                kind = CheckKind.RESOLUTION,
                 status = if (resolutionSufficient) CheckStatus.PASS else if (allowLowResolution) CheckStatus.WARNING else CheckStatus.FAIL,
                 detail = if (resolutionSufficient) {
                     "Both guide-based crops have at least 300 dpi source pixels."
@@ -185,7 +187,7 @@ class PhotoAnalyzer(context: Context) : Closeable {
                 },
             ),
             ReviewCheck(
-                label = "Blur",
+                kind = CheckKind.BLUR,
                 status = CheckStatus.FAIL,
                 detail = "Sharpness is checked from the full-resolution crop.",
             ),

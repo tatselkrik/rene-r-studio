@@ -21,7 +21,7 @@ import com.idphoto.printing.image.GalleryPhotoStore
 import kotlinx.coroutines.CancellationException
 
 @Composable
-fun SaveCaptureScreen(capture: CapturedPhoto, onSaved: (Uri) -> Unit) {
+fun SaveCaptureScreen(capture: CapturedPhoto, onLater: () -> Unit, onSaved: (Uri) -> Unit) {
     val context = LocalContext.current
     var attempt by remember(capture) { mutableIntStateOf(0) }
     var error by remember(capture) { mutableStateOf<String?>(null) }
@@ -33,7 +33,7 @@ fun SaveCaptureScreen(capture: CapturedPhoto, onSaved: (Uri) -> Unit) {
         }
     }
     // Keep this captured original available until saving succeeds; never pretend it was saved.
-    BackHandler { }
+    BackHandler { if (!busy) onLater() }
     LaunchedEffect(capture, attempt) {
         busy = true
         error = null
@@ -61,6 +61,7 @@ fun SaveCaptureScreen(capture: CapturedPhoto, onSaved: (Uri) -> Unit) {
         } else {
             Text(error ?: "The photo has not been saved.", color = MaterialTheme.colorScheme.error)
             Button(onClick = { attempt++ }) { Text("Retry saving") }
+            TextButton(onClick = onLater) { Text("Keep privately and retry later") }
             if (Build.VERSION.SDK_INT <= 28) TextButton(onClick = {
                 context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:${context.packageName}")))

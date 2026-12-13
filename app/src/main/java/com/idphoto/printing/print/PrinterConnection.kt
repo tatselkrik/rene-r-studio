@@ -22,6 +22,7 @@ import kotlinx.coroutines.withContext
 
 data class PrinterConnectionState(
     val profile: DirectPrinterProfile? = null,
+    val candidate: DirectPrinterProfile? = null,
     val checking: Boolean = false,
     val message: String = "Checking printer…",
     val paperType: PaperType = PaperType.MATTE,
@@ -45,7 +46,7 @@ class PrinterConnection(
     val state = mutableState.asStateFlow()
 
     suspend fun refresh() = mutex.withLock {
-        mutableState.value = mutableState.value.copy(profile = null, checking = true, message = "Checking printer…")
+        mutableState.value = mutableState.value.copy(profile = null, candidate = null, checking = true, message = "Checking printer…")
         try {
             val saved = load()
             // A legacy plain-IPP profile must be explicitly paired securely once.
@@ -67,7 +68,7 @@ class PrinterConnection(
             if (saved != null && !connected.certificateSha256.equals(saved.certificateSha256, true)) {
                 throw IOException("The printer certificate changed. Reconnect explicitly in Printer Setup.")
             }
-            accept(connected)
+            if (saved == null) requestConfirmation(connected) else accept(connected)
         } catch (cancelled: CancellationException) {
             mutableState.value = mutableState.value.copy(profile = null, checking = false, message = "Printer check paused")
             throw cancelled
@@ -78,11 +79,16 @@ class PrinterConnection(
         }
     }
 
-    /** Explicit setup may establish a new trust-on-first-use certificate. */
+    /** Only an existing identity can reconnect without verification. */
     suspend fun connect(address: String): DirectPrinterProfile = mutex.withLock {
-        mutableState.value = mutableState.value.copy(profile = null, checking = true, message = "Checking printer…")
+        mutableState.value = mutableState.value.copy(profile = null, candidate = null, checking = true, message = "Checking printer…")
         try {
-            probe(address, null).also(::accept)
+            val saved = load()
+            probe(address, null).also { found ->
+                if (saved?.useTls == true && found.certificateSha256.equals(saved.certificateSha256, true)) {
+                    accept(found)
+                } else requestConfirmation(found)
+            }
         } catch (cancelled: CancellationException) {
             mutableState.value = mutableState.value.copy(profile = null, checking = false, message = "Printer check paused")
             throw cancelled
@@ -91,6 +97,24 @@ class PrinterConnection(
                 message = error.message ?: "Could not connect securely.",
             )
             throw error
+        }
+    }
+
+    private fun requestConfirmation(found: DirectPrinterProfile) {
+        if (!found.readyForDirectPrint) throw IOException("A secure 5 × 7 JPEG printer is required.")
+        mutableState.value = mutableState.value.copy(profile = null, candidate = found, checking = false,
+            message = "Verify the printer in Printer Setup.")
+    }
+
+    suspend fun confirm(found: DirectPrinterProfile) = mutex.withLock {
+        check(mutableState.value.candidate == found) { "Printer changed. Find it again." }
+        // Only the exact displayed certificate can become trusted. Every job checks that pin.
+        accept(found)
+    }
+
+    suspend fun dismiss(found: DirectPrinterProfile) = mutex.withLock {
+        if (mutableState.value.candidate == found) {
+            mutableState.value = mutableState.value.copy(candidate = null, message = "Printer verification cancelled.")
         }
     }
 
@@ -109,7 +133,7 @@ class PrinterConnection(
             throw IOException("The printer must support encrypted JPEG printing on 5 × 7 paper.")
         }
         save(profile)
-        mutableState.value = mutableState.value.copy(profile = profile, checking = false, message = "Printer ready")
+        mutableState.value = mutableState.value.copy(profile = profile, candidate = null, checking = false, message = "Printer ready")
     }
 
     companion object {

@@ -16,7 +16,7 @@ fun PaperTypeChoice(paper: PaperType, enabled: Boolean, onChange: (PaperType) ->
         Text("Paper")
         PaperType.entries.forEach { choice ->
             FilterChip(selected = paper == choice, onClick = { onChange(choice) },
-                enabled = enabled, modifier = Modifier.weight(1f), label = { Text(choice.label) })
+                enabled = enabled, modifier = Modifier.weight(1f), label = { Text(if (paper == choice) "✓ ${choice.label}" else choice.label) })
         }
     }
 }

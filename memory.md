@@ -92,3 +92,8 @@
 - Kirk clarified that Single's square framing already worked; retain its established geometry. ASA needs the new rectangular guides. In the locked portrait UI, bind preview and capture to the same explicit CameraX viewport and display rotation: motion-sensor auto-rotation produced a landscape JPEG when the phone was sideways/flat. Preserve tap focus and pinch zoom with direct binding.
 - Android's document picker has a separate preview icon that opens a viewer. Select by the file row/name or thumbnail body; tests must bring rows into the visible area before tapping. The OS may reset sorting between launches, so do not claim an application-enforced newest-first order.
 - After the v1.0.15 phone checks, Kirk explicitly authorized the source/documentation commit and push on November 8. This supersedes the earlier Git hold for this update. Keep the security report, APKs and checksums local; no new tag, GitHub Release or installer upload is included.
+
+## 2026-12-13
+
+- Version 1.0.16 requires operator confirmation for new or changed printer fingerprints. Keep direct print jobs outside the shareable folder. The default installer remains universal, with an optional ARM64 APK using the same application identity and version. Prepare and sign each variant separately because the unsigned output path is shared.
+- Publication authorization for v1.0.16 includes both signed APKs and their checksums. Keep the review report private. This supersedes the source-only scope for this release.

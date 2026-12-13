@@ -46,4 +46,11 @@ class FaceCropFitTest {
         val review = PhotoReview(ImageSize(1000, 1000), plan, emptyList(), false, passportFaceFits = true)
         SheetCombination.entries.forEach { assertFalse(review.readyFor(it)) }
     }
+
+    @Test fun outsideFacesAreIgnoredButClippedFacesStillCount() {
+        val crop = FloatRect(10f, 10f, 110f, 110f)
+        assertFalse(FaceCropFit.intersects(crop, FloatRect(0f, 0f, 10f, 20f)))
+        assertTrue(FaceCropFit.intersects(crop, FloatRect(0f, 0f, 11f, 20f)))
+        assertTrue(FaceCropFit.intersects(crop, FloatRect(20f, 20f, 60f, 50f)))
+    }
 }

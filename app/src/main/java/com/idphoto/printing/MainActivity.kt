@@ -1,6 +1,7 @@
 package com.idphoto.printing
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -25,6 +26,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.idphoto.printing.print.PrinterConnection
 import com.idphoto.printing.print.watchWifi
 import com.idphoto.printing.analysis.CheckStatus
+import com.idphoto.printing.analysis.CheckKind
 import com.idphoto.printing.analysis.BlurDetector
 import com.idphoto.printing.analysis.PhotoAnalyzer
 import com.idphoto.printing.analysis.PhotoReview
@@ -58,6 +60,7 @@ import kotlinx.coroutines.Job
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         setContent {
             IdPhotoTheme {
                 IdPhotoWorkflow()
@@ -82,6 +85,12 @@ private enum class WorkflowScreen {
 @Composable
 private fun IdPhotoWorkflow() {
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            com.idphoto.printing.print.pruneExports(java.io.File(context.cacheDir, "print"))
+            com.idphoto.printing.print.pruneExports(java.io.File(context.cacheDir, "jobs"))
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val printerConnection = remember { PrinterConnection.create(context) }
     val printerState by printerConnection.state.collectAsStateWithLifecycle()
@@ -90,33 +99,49 @@ private fun IdPhotoWorkflow() {
             printerConnection.watchWifi(context)
         }
     }
-    val analyzer = remember { PhotoAnalyzer(context) }
+    val analyzer = remember { PhotoAnalyzer() }
     val backgroundWhitener = remember { BackgroundWhitener() }
-    var screen by remember { mutableStateOf(WorkflowScreen.HOME) }
-    var printerReturn by remember { mutableStateOf(WorkflowScreen.HOME) }
-    var capturedPhoto by remember { mutableStateOf<CapturedPhoto?>(null) }
-    var pendingCapture by remember { mutableStateOf<CapturedPhoto?>(null) }
+    var screen by rememberSaveable { mutableStateOf(WorkflowScreen.HOME) }
+    var printerReturn by rememberSaveable { mutableStateOf(WorkflowScreen.HOME) }
+    var capturedPhoto by rememberSaveable { mutableStateOf<CapturedPhoto?>(null) }
+    var pendingCapture by rememberSaveable { mutableStateOf<CapturedPhoto?>(null) }
     var originalBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var whiteBackgroundBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var whiteBackgroundEnabled by remember { mutableStateOf(true) }
+    var whiteBackgroundEnabled by rememberSaveable { mutableStateOf(true) }
     var review by remember { mutableStateOf<PhotoReview?>(null) }
     var isAnalyzing by remember { mutableStateOf(false) }
-    var selectedCombination by remember { mutableStateOf(SheetCombination.DEFAULT) }
-    var adjustments by remember { mutableStateOf(PhotoAdjustments.NEUTRAL) }
-    var autoAdjust by remember { mutableStateOf(false) }
+    var selectedCombination by rememberSaveable { mutableStateOf(SheetCombination.DEFAULT) }
+    var adjustments by rememberSaveable { mutableStateOf(PhotoAdjustments.NEUTRAL) }
+    var autoAdjust by rememberSaveable { mutableStateOf(false) }
     var automaticAdjustments by remember { mutableStateOf(PhotoAdjustments.NEUTRAL) }
     var automaticSource by remember { mutableStateOf<Bitmap?>(null) }
     var adjustedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var appliedSource by remember { mutableStateOf<Bitmap?>(null) }
     var appliedSettings by remember { mutableStateOf<PhotoAdjustments?>(null) }
+    var backgroundError by remember { mutableStateOf<String?>(null) }
     var adjustmentError by remember { mutableStateOf<String?>(null) }
     val importScope = rememberCoroutineScope()
     var importJob by remember { mutableStateOf<Job?>(null) }
     var importGeneration by remember { mutableIntStateOf(0) }
+    var importFile by rememberSaveable { mutableStateOf<java.io.File?>(null) }
     var importedPhoto by remember { mutableStateOf<ImportedPhoto?>(null) }
-    var importCrop by remember { mutableStateOf<FloatRect?>(null) }
+    var importCrop by rememberSaveable { mutableStateOf<FloatRect?>(null) }
     var importBusy by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        val source = importFile ?: return@LaunchedEffect
+        val generation = importGeneration
+        try {
+            val restored = PhotoImporter.reopen(source)
+            if (generation == importGeneration && importFile == source) importedPhoto = restored
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (generation == importGeneration) {
+                importFile = null
+                importError = "The previous photo is unavailable. Select it again."
+            }
+        }
+    }
     fun openImportedPhoto(uri: Uri) {
             val generation = ++importGeneration
             importJob?.cancel()
@@ -127,6 +152,7 @@ private fun IdPhotoWorkflow() {
                 try {
                     val photo = PhotoImporter.open(context, uri)
                     importedPhoto?.file?.delete()
+                    importFile = photo.file
                     importedPhoto = photo
                     importCrop = ImportCrop.square(photo.size, photo.size.width / 2f, photo.size.height / 2f,
                         minOf(photo.size.width, photo.size.height).toFloat())
@@ -206,25 +232,39 @@ private fun IdPhotoWorkflow() {
     LaunchedEffect(capturedPhoto) {
         val capture = capturedPhoto ?: return@LaunchedEffect
         val file = capture.file
+        backgroundError = null
         isAnalyzing = true
         review = null
         originalBitmap = null
         whiteBackgroundBitmap = null
-        whiteBackgroundEnabled = true
-        adjustments = PhotoAdjustments.NEUTRAL
-        autoAdjust = false
         adjustedBitmap = null
         try {
             val square = requireNotNull(capture.cameraCrop) {
                 capture.framingError ?: "The square could not be matched. The original was saved; use Open Photo to reframe it."
             }
-            val analyzed = analyzer.analyze(Uri.fromFile(file), square, capture.allowLowResolution)
-            val loaded = withContext(Dispatchers.IO) { BitmapLoader.load(file) }
-            originalBitmap = loaded
-            val checkedReview = analyzed.withDecodedBitmapChecks(loaded)
+            val (loaded, workingSquare) = withContext(Dispatchers.IO) {
+                val size = BitmapLoader.uprightSize(file)
+                val decoded = BitmapLoader.load(file)
+                val factor = decoded.width.toFloat() / size.width
+                decoded to FloatRect(square.left * factor, square.top * factor,
+                    square.right * factor, square.bottom * factor)
+            }
+            val analyzed = analyzer.analyze(loaded, workingSquare, capture.allowLowResolution)
+            val checkedReview = withContext(Dispatchers.Default) { analyzed.withDecodedBitmapChecks(loaded) }
             review = checkedReview
-            if (checkedReview.cropPlan != null) {
-                whiteBackgroundBitmap = backgroundWhitener.whiten(loaded)
+            val plan = checkedReview.cropPlan
+            if (plan != null) {
+                // Keep only the visible square for masking, adjustments and rendering.
+                val clipped = withContext(Dispatchers.Default) {
+                    val side = plan.square.width.roundToInt().coerceIn(1, minOf(loaded.width, loaded.height))
+                    Bitmap.createBitmap(loaded, plan.square.left.roundToInt().coerceIn(0, loaded.width - side),
+                        plan.square.top.roundToInt().coerceIn(0, loaded.height - side), side, side)
+                }
+                val size = ImageSize(clipped.width, clipped.height)
+                val local = FloatRect(0f, 0f, clipped.width.toFloat(), clipped.height.toFloat())
+                review = checkedReview.copy(imageSize = size, cropPlan = com.idphoto.printing.core.CropPlanner.plan(size, local))
+                originalBitmap = clipped
+                if (checkedReview.readyToPrint) whiteBackgroundBitmap = backgroundWhitener.whiten(clipped)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -237,6 +277,9 @@ private fun IdPhotoWorkflow() {
                     readyToPrint = false,
                     failureMessage = error.message ?: "The captured photo could not be prepared.",
                 )
+            } else {
+                backgroundError = "White background unavailable. Using the original background."
+                whiteBackgroundEnabled = false
             }
         } finally {
             isAnalyzing = false
@@ -255,7 +298,7 @@ private fun IdPhotoWorkflow() {
         review = null
         capturedPhoto?.file?.delete()
         capturedPhoto = null
-        screen = if (importedPhoto != null) WorkflowScreen.IMPORT else WorkflowScreen.CAPTURE
+        screen = if (importFile != null) WorkflowScreen.IMPORT else WorkflowScreen.CAPTURE
     }
 
     BackHandler(enabled = screen != WorkflowScreen.HOME && screen != WorkflowScreen.LANDSCAPE && screen != WorkflowScreen.ASA) {
@@ -270,6 +313,7 @@ private fun IdPhotoWorkflow() {
                 importJob?.cancel()
                 importBusy = false
                 importedPhoto?.file?.delete()
+                importFile = null
                 importedPhoto = null
                 importCrop = null
                 screen = WorkflowScreen.CAPTURE
@@ -281,14 +325,44 @@ private fun IdPhotoWorkflow() {
         }
     }
 
-    when (screen) {
+    var recoverable by remember { mutableStateOf<java.io.File?>(null) }
+    var recovering by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(screen) {
+        if (screen == WorkflowScreen.HOME) {
+            recoverable = withContext(Dispatchers.IO) {
+                // No active editor at Home. Only remove abandoned private working copies.
+                val cutoff = System.currentTimeMillis() - 24 * 3_600_000L
+                for (folder in listOf("imports", "captures")) {
+                    java.io.File(context.cacheDir, folder).listFiles()?.forEach { file ->
+                        if (file.isFile && file.lastModified() < cutoff &&
+                            (file.name.startsWith("source-") || file.name.startsWith("selected-") ||
+                                file.name.startsWith("id-photo-"))) file.delete()
+                    }
+                }
+                java.io.File(context.filesDir, "pending").listFiles()
+                    ?.firstOrNull { it.isFile && it.extension == "jpg" && it.length() > 0L }
+            }
+        }
+    }
+
+    // Rebuild the review from its local file before restoring output controls.
+    val visibleScreen = if ((screen == WorkflowScreen.PREVIEW || screen == WorkflowScreen.COMBINATION) &&
+        (review?.readyToPrint != true || activeBitmap == null || isAnalyzing || !adjustmentsReady))
+        WorkflowScreen.REVIEW else screen
+    when (visibleScreen) {
         WorkflowScreen.HOME -> com.idphoto.printing.ui.PrintModeScreen(
+            onAsa = { screen = WorkflowScreen.ASA },
+            retryPending = recoverable?.let { file -> {
+                pendingCapture = CapturedPhoto(file, null)
+                recovering = true
+                screen = WorkflowScreen.SAVE_CAPTURE
+            } },
             onIdPhoto = { screen = WorkflowScreen.CAPTURE },
             onLandscape = { screen = WorkflowScreen.LANDSCAPE },
             onPrinterSetup = { printerReturn = WorkflowScreen.HOME; screen = WorkflowScreen.PRINTER_SETUP },
         )
         WorkflowScreen.LANDSCAPE -> com.idphoto.printing.ui.LandscapePhotoScreen(printerConnection) { screen = WorkflowScreen.HOME }
-        WorkflowScreen.ASA -> com.idphoto.printing.ui.AsaPhotoScreen(printerConnection) { screen = WorkflowScreen.CAPTURE }
+        WorkflowScreen.ASA -> com.idphoto.printing.ui.AsaPhotoScreen(printerConnection) { screen = WorkflowScreen.HOME }
         WorkflowScreen.CAPTURE -> CaptureScreen(
             printerState = printerState,
             onCaptured = { capture ->
@@ -304,10 +378,23 @@ private fun IdPhotoWorkflow() {
         )
         WorkflowScreen.SAVE_CAPTURE -> {
             val capture = requireNotNull(pendingCapture)
-            SaveCaptureScreen(capture) {
+            SaveCaptureScreen(capture, onLater = {
                 pendingCapture = null
-                capturedPhoto = capture
-                screen = WorkflowScreen.REVIEW
+                recovering = false
+                screen = WorkflowScreen.HOME
+            }) {
+                pendingCapture = null
+                if (recovering) {
+                    capture.file.delete()
+                    recoverable = null
+                    recovering = false
+                    screen = WorkflowScreen.HOME
+                } else {
+                    val directory = java.io.File(context.cacheDir, "captures").apply { mkdirs() }
+                    val saved = java.io.File(directory, capture.file.name)
+                    capturedPhoto = if (capture.file.renameTo(saved)) capture.copy(file = saved) else capture
+                    screen = WorkflowScreen.REVIEW
+                }
             }
         }
         WorkflowScreen.IMPORT -> ImportCropScreen(
@@ -320,6 +407,7 @@ private fun IdPhotoWorkflow() {
                 importJob?.cancel()
                 importBusy = false
                 importedPhoto?.file?.delete()
+                importFile = null
                 importedPhoto = null
                 importCrop = null
                 screen = WorkflowScreen.CAPTURE
@@ -362,12 +450,17 @@ private fun IdPhotoWorkflow() {
             onAdjustmentsChange = { adjustments = it },
             onAutoChange = { adjustments = PhotoAdjustments.NEUTRAL; autoAdjust = it },
             adjustmentsReady = adjustmentsReady,
-            adjustmentError = adjustmentError,
+            adjustmentError = adjustmentError ?: backgroundError,
             onRetake = ::retake,
-            retakeLabel = if (importedPhoto != null) "Reframe" else "Retake",
-            onContinue = { screen = WorkflowScreen.COMBINATION },
+            retakeLabel = if (importFile != null) "Reframe" else "Retake",
+            onContinue = {
+                if (review?.passportFaceFits != true && selectedCombination.passportCount > 0)
+                    selectedCombination = SheetCombination.SIX_LARGE
+                screen = WorkflowScreen.COMBINATION
+            },
         )
         WorkflowScreen.COMBINATION -> CombinationScreen(
+            passportFits = review?.passportFaceFits == true,
             selectedCombination = selectedCombination,
             onCombinationSelected = { selectedCombination = it },
             onBack = { screen = WorkflowScreen.REVIEW },
@@ -401,8 +494,8 @@ private fun PhotoReview.withDecodedBitmapChecks(bitmap: Bitmap): PhotoReview {
 
     return copy(
         checks = checks.map { check ->
-            when (check.label) {
-                "Print resolution" -> if (decodedResolutionSufficient) {
+            when (check.kind) {
+                CheckKind.RESOLUTION -> if (decodedResolutionSufficient) {
                     check
                 } else {
                     check.copy(
@@ -411,7 +504,7 @@ private fun PhotoReview.withDecodedBitmapChecks(bitmap: Bitmap): PhotoReview {
                         else "The working crop is below 300 dpi. Use a higher-resolution photo or move closer and retake.",
                     )
                 }
-                "Blur" -> check.copy(
+                CheckKind.BLUR -> check.copy(
                     status = if (blur.isSharp) CheckStatus.PASS else CheckStatus.FAIL,
                     detail = if (blur.isSharp) {
                         "Sharpness check passed (score ${blur.score.roundToInt()})."

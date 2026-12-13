@@ -51,6 +51,7 @@ import com.idphoto.printing.print.PhotoColorTone
 import com.idphoto.printing.print.SheetJpegActions
 import com.idphoto.printing.print.SheetJpegGenerator
 import com.idphoto.printing.print.createShareJpeg
+import com.idphoto.printing.print.withPrintFile
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -80,13 +81,12 @@ fun SheetPreviewScreen(
     BackHandler(enabled = isBusy) { }
 
     suspend fun prepareJpeg(
-        fileName: String? = null,
+        jobFile: File? = null,
         printScale: PrintScale = PrintScale.IDENTITY,
         photoColorTone: PhotoColorTone = PhotoColorTone.NEUTRAL,
     ): File = withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, "print")
-        val outputFile = if (fileName == null) createShareJpeg(directory, "id-photo-5x7-share-")
-            else File(directory, fileName)
+        val outputFile = jobFile ?: createShareJpeg(directory, "id-photo-5x7-share-")
         try {
             SheetJpegGenerator.generate(
                 outputFile = outputFile,
@@ -254,17 +254,19 @@ fun SheetPreviewScreen(
                             val printer = printerConnection.state.value.profile
                                 ?: error(printerConnection.state.value.message)
                             val result = withContext(Dispatchers.IO) {
-                                val jpeg = prepareJpeg(
-                                    fileName = "id-photo-5x7-direct.jpg",
-                                    printScale = PrintScale.L15150_RC_WOVEN_MATTE,
-                                    photoColorTone = PhotoColorTone.DIRECT_PRINT_WARM,
-                                )
-                                DirectIppPrinter.printJpeg(
-                                    profile = printer,
-                                    jpeg = jpeg,
-                                    jobName = "ID photo 5x7 sheet",
-                                    paperType = printerConnection.state.value.paperType,
-                                )
+                                withPrintFile(context.cacheDir) { job ->
+                                    val jpeg = prepareJpeg(
+                                        jobFile = job,
+                                        printScale = PrintScale.L15150_RC_WOVEN_MATTE,
+                                        photoColorTone = PhotoColorTone.DIRECT_PRINT_WARM,
+                                    )
+                                    DirectIppPrinter.printJpeg(
+                                        profile = printer,
+                                        jpeg = jpeg,
+                                        jobName = "ID photo 5x7 sheet",
+                                        paperType = printerConnection.state.value.paperType,
+                                    )
+                                }
                             }
                             printFailed = false
                             printMessage = result.message
@@ -281,7 +283,7 @@ fun SheetPreviewScreen(
                 enabled = photoReady && !isBusy && !printerState.checking,
                 modifier = Modifier.weight(1f),
             ) {
-                Text(if (isPrinting) "Printing…" else "Print")
+                Text(if (isPrinting) "Printing…" else if (printerState.profile == null) "Retry print" else "Print")
             }
         }
     }

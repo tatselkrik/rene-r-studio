@@ -4,6 +4,10 @@ data class ImagePoint(val x: Float, val y: Float)
 
 /** Basic clipping check, not an issuing authority's head-size or hair rule. */
 object FaceCropFit {
+    // Keep partial faces for the clipping check. Ignore only faces wholly outside the working square.
+    fun intersects(crop: FloatRect, face: FloatRect) = crop.valid() && face.valid() &&
+        crop.left < face.right && crop.right > face.left && crop.top < face.bottom && crop.bottom > face.top
+
     fun fits(
         crop: FloatRect,
         face: FloatRect?,

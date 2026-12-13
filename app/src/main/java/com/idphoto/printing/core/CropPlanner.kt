@@ -9,7 +9,7 @@ data class FloatRect(
     val top: Float,
     val right: Float,
     val bottom: Float,
-) {
+) : java.io.Serializable {
     val width: Float get() = right - left
     val height: Float get() = bottom - top
     val centerX: Float get() = (left + right) / 2f

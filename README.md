@@ -4,17 +4,18 @@
 
 An Android photo workspace for Rene'R's in-house printing service. Capture or open a photo, prepare an ID sheet or a full-page landscape image, adjust its appearance, and print directly to an Epson EcoTank L15150 over local Wi-Fi.
 
-**Current version:** 1.0.15 (build 19) · **Platform:** Android 6.0+ · **Distribution:** Signed APK kept locally; source and documentation on GitHub
+**Current version:** 1.0.16 (build 20) · **Platform:** Android 6.0+ · **Distribution:** [GitHub Release](https://github.com/tatselkrik/rene-r-studio/releases/tag/v1.0.16)
 
-[User guide](docs/user-guide-v1.0.15.md) · [Release notes](#release-notes) · [Application tour](#application-tour) · [Developer setup](#developer-setup)
+[User guide](docs/user-guide-v1.0.16.md) · [Release notes](#release-notes) · [Application tour](#application-tour) · [Developer setup](#developer-setup)
 
-## What's new in 1.0.15
+## What's new in 1.0.16
 
-- **Open Photo starts in Downloads:** choose one image and return directly to Single framing or the ASA editor. All entry points use the same image-only selection flow.
-- **Camera framing matches the guide:** Single keeps its square; ASA Together has a horizontal 3:2 frame and Separately uses a 3:4 portrait frame with an eye-position line for each half. Together has no individual eye line. ASA starts with the captured frame instead of fitting the whole camera image. Capture follows the displayed preview orientation when the phone is sideways or flat.
-- **New shots save to Downloads:** Single, ASA and Landscape save every untouched camera original before editing, whether it is printed or not. Existing photos stay where they are.
-
-The signed installer and checksum remain local. See the [release notes](CHANGELOG.md#1015---2026-11-08) for this source and documentation update.
+- Choose Single ID, ASA or Landscape Photo directly from Home. Importing a photo works without granting camera access.
+- In ASA, use Swap sides to move both the photo and its controls. Adjust and Print preview now describe each step.
+- Single shows blocking problems first. A failed passport fit still allows square-only layouts.
+- Landscape exports from the original selection to retain print detail. Background and color controls apply to both Share and Print.
+- Check new or changed printer certificates in Printer Setup. Previously verified printers reconnect automatically.
+- Retry a failed save from Home. Save, print and sharing copies use separate storage so temporary file cleanup leaves Downloads alone.
 
 ## Photo workflows
 
@@ -40,27 +41,32 @@ The signed installer and checksum remain local. See the [release notes](CHANGELO
 
 ## Installation and updates
 
-The signed APK and matching checksum for this build are kept locally; there is no public installer upload for v1.0.15.
+Choose one installer. Both include all photo and print features.
 
-1. Obtain **ReneR-Studio-v1.0.15.apk** and its matching checksum from the maintainer.
+| Download | Size | Choose this when |
+| --- | ---: | --- |
+| [Universal APK](https://github.com/tatselkrik/rene-r-studio/releases/download/v1.0.16/ReneR-Studio-v1.0.16.apk) | 122.7 MiB | You are unsure which version your device supports. |
+| [ARM64 APK](https://github.com/tatselkrik/rene-r-studio/releases/download/v1.0.16/ReneR-Studio-v1.0.16-arm64.apk) | 45.7 MiB | Your Android system supports `arm64-v8a`. |
+
+1. Download the APK and check its SHA-256 against the matching filename in [SHA256SUMS](https://github.com/tatselkrik/rene-r-studio/releases/download/v1.0.16/SHA256SUMS-v1.0.16.txt).
 2. Open it on the phone, allow installation from that source if Android asks, and install the update.
-3. Connect the phone and L15150 to the same local network, normally the same Wi-Fi. Open the app and check for **Printer ready**.
+3. Connect the phone and L15150 to the same local network, normally the same Wi-Fi. Open **Printer Setup** to verify any new or changed certificate before printing.
 
 Install over the existing release to retain private settings. The application identifier and signing identity are unchanged. If Android reports a signature conflict, preserve needed photos and consult the [release guide](GIT_AND_RELEASE_GUIDE.md) before uninstalling.
 
-This build is distributed as a local signed APK, with manual installation and a matching checksum. Android Studio is needed only for development or building from source.
+Android Studio is needed only for development or building from source.
 
 ## From photo to print
 
-**Single:** choose ID Photo → Single / Open Photo → frame the photo → Automatic Check and adjustments → Layout → Preview → choose paper → Print or Share.
+**Single:** choose Single ID → Take Photo or Open Photo → frame the photo → Automatic Check and adjustments → Layout → Preview → choose paper → Print or Share.
 
-**ASA:** choose ID Photo → ASA → Together or Separately → take/open the photo(s) → use automatic fitting or optional Adjust framing → Preview → Background, Auto and adjustments → Preview → choose paper → Print or Share. Separately opens the two-slot editor. Use Open 1 / Open 2 for files or Take 1 / Take 2 for camera shots, then choose left/right positions. Imported files stay in this editor.
+**ASA:** choose ASA → Together or Separately → take/open the photo(s) → use automatic fitting or optional Adjust framing → Adjust → Background, Auto and adjustments → Print preview → choose paper → Print or Share. Separately opens the two-slot editor. Use Open 1 / Open 2 for files or Take 1 / Take 2 for camera shots, then use Swap sides as needed. Imported files stay in this editor.
 
-**Landscape:** choose Landscape Photo → Take Photo or Open Photo → drag and zoom the crop → Preview → adjustments → Preview → choose Borderless / Bordered and paper → Print or Share.
+**Landscape:** choose Landscape Photo → Take Photo or Open Photo → drag and zoom the crop → Adjust → adjustments → Print preview → choose Borderless / Bordered and paper → Print or Share.
 
 New camera originals save directly in **Downloads**. Open Photo starts there on Android 8.0 and later. Existing photos are not moved. There is no final Save button: **Share** exports the finished image, while automatic saving preserves the untouched camera original.
 
-The phone and printer need local network access to each other; internet is not required. If automatic discovery needs help, open **Printer Setup** and connect by address. See the [user guide](docs/user-guide-v1.0.15.md) for framing, paper selection and troubleshooting.
+The phone and printer need local network access to each other; internet is not required. If automatic discovery needs help, open **Printer Setup** and connect by address. See the [user guide](docs/user-guide-v1.0.16.md) for framing, paper selection and troubleshooting.
 
 ## Output and printer behavior
 
@@ -85,20 +91,16 @@ Landscape defaults to **Borderless**: fill scaling, landscape orientation and ze
 
 ## Release notes
 
-| Version | Date | Summary |
-| --- | --- | --- |
-| [1.0.15](CHANGELOG.md#1013---2026-10-30) | 2026-11-08 | Downloads saving/selection and camera-guide framing |
-
-See the [detailed notes](CHANGELOG.md#1013---2026-10-30) for changes and verification limits. The source and documentation are published on GitHub; the signed installer and checksum remain local. Physical printer results remain unverified.
+[1.0.16 release notes](CHANGELOG.md#1016---2026-12-13) · 13 December 2026. Physical printing still requires verification.
 
 ## Application tour
 
-The gallery uses reviewed demonstration images. ASA, its mode entry and the Landscape border preview use current captures; unchanged examples are retained from the approved gallery. Expand a screen to view it. Printer-ready labels illustrate the interface and do not establish a physical print result. [Screenshot sources and scope](docs/screenshots/current/README.md).
+The gallery uses demonstration images. Some reference screens show earlier button labels and styling. Follow the [user guide](docs/user-guide-v1.0.16.md) for current controls.
 
 <details>
-<summary><strong>1. Home — ID or Landscape</strong></summary>
+<summary><strong>1. Home — Single ID, ASA or Landscape</strong></summary>
 
-<img src="docs/screenshots/current/home.png" alt="Rene'R Studio home with ID Photo, Landscape Photo and Printer Setup" width="400">
+<img src="docs/screenshots/current/home.png" alt="Rene'R Studio home with Single ID, ASA, Landscape Photo and Printer Setup" width="400">
 
 </details>
 
@@ -177,7 +179,7 @@ Position and resize the square, preserving headroom and checking the passport si
 <details>
 <summary><strong>ASA — two photos and left/right placement</strong></summary>
 
-<img src="docs/screenshots/current/asa-separate.png" alt="Two ASA portraits with first and second photo position controls" width="400">
+<img src="docs/screenshots/current/asa-separate.png" alt="ASA after Swap sides with Photo 2 on the left and Photo 1 on the right" width="400">
 
 </details>
 
@@ -199,9 +201,9 @@ Position and resize the square, preserving headroom and checking the passport si
 
 Face detection, segmentation, checks and adjustments run on the phone. The app has no photo-cloud upload workflow. Camera originals stay in Downloads until the operator deletes them; imported originals stay unchanged. Working images and temporary sheets use private app cache. Share sends the finished image through the Android app the operator selects; Print sends it to the local printer.
 
-Printing uses encrypted IPPS with a saved printer-certificate pin. Initial pairing trusts the certificate presented on the local network; subsequent connections must match it. A changed certificate requires an explicit reconnect in Printer Setup. There is no silent unencrypted fallback.
+Printing uses encrypted IPPS with a saved printer-certificate pin. New and changed certificates require operator verification in Printer Setup. Compare the displayed SHA-256 fingerprint with a trusted copy before confirming. There is no silent unencrypted fallback.
 
-The public repository includes source, documentation and reviewed demonstration screenshots. Private signing keys, credentials, local device configuration, customer photos, build output and task-checkpoint files are excluded. The signed installer and checksum are kept outside Git in the ignored local release directory.
+The public repository includes source, documentation and reviewed demonstration screenshots. Private signing keys, credentials, local device configuration, customer photos, build output and task-checkpoint files are excluded. Signed installers and checksums are distributed through GitHub Releases and kept out of the source tree.
 
 The project targets one established 5×7-inch L15150 workflow. Other paper sizes/printers, remote internet printing, automated photo retention and authority-specific passport certification are outside the current implementation. Automated ID checks assist the operator; they do not certify passport compliance or detect every hair boundary.
 
@@ -209,7 +211,7 @@ The project targets one established 5×7-inch L15150 workflow. Other paper sizes
 
 | Document | Purpose |
 | --- | --- |
-| [User guide — v1.0.15](docs/user-guide-v1.0.15.md) | Installation, Single/ASA/Landscape workflows, adjustments, paper and troubleshooting |
+| [User guide — v1.0.16](docs/user-guide-v1.0.16.md) | Installation, Single/ASA/Landscape workflows, adjustments, paper and troubleshooting |
 | [Release history](CHANGELOG.md) | Version milestones, retained behavior and verification limits |
 | [Screenshot notes](docs/screenshots/current/README.md) | Current gallery inventory, demo sources and privacy boundary |
 | [Git and Release Guide](GIT_AND_RELEASE_GUIDE.md) | Branches, automatic signing and verified publication |
@@ -219,7 +221,7 @@ The project targets one established 5×7-inch L15150 workflow. Other paper sizes
 | Component | Project baseline |
 | --- | --- |
 | Language / UI | Kotlin 2.4.21 / Jetpack Compose, BOM 2026.06.00 |
-| Build | Gradle 9.8.1 / Android Gradle Plugin 9.4.1 |
+| Build | Gradle 9.9.4 / Android Gradle Plugin 9.4.1 |
 | Android | Compile SDK 36.1, target 36, minimum 23 |
 | Java | JDK 17 or a compatible Android Studio embedded JDK |
 | Camera | CameraX 1.6.1 |
@@ -249,6 +251,6 @@ Verification on Windows, with the JDK configured:
 powershell -ExecutionPolicy Bypass -File .\tools\test-installer-safety.ps1
 ```
 
-GitHub's Android quality workflow runs unit tests, debug lint and a debug build; its badge describes published main. CI results must be checked on the exact published commit. Local verification passed 110 unit tests, four Android image/storage tests, debug/release assembly and release lint (zero errors; 26 advisory warnings). Automated camera, import and cancellation flows passed on the test device, including comparisons of the guide with five captured crops. The exact signed update passed installation, Single selection, ASA framing/capture, all four ASA import paths and cancellation on a Samsung S24 FE running Android 17. The installed APK hash matches the local installer. Physical printing has not been retested for this version.
+The Android quality badge tracks the main branch. The universal installer was tested on an Android emulator. Physical phone and printer checks remain pending. Test a sample sheet on the L15150 before relying on the updated workflow.
 
 The configured signing helper uses the permanent automatic key and a Windows-protected local credential without prompting for a password. Missing signing state fails rather than replacing the key. Private signing material must never enter Git or release assets. See the [release guide](GIT_AND_RELEASE_GUIDE.md) before preparing an installer.

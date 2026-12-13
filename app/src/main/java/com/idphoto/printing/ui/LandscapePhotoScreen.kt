@@ -1,12 +1,14 @@
 package com.idphoto.printing.ui
 
 import android.graphics.Bitmap
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
@@ -37,7 +39,6 @@ import com.idphoto.printing.print.*
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -46,33 +47,36 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by connection.state.collectAsStateWithLifecycle()
-    var cameraOpen by remember { mutableStateOf(false) }
-    var pendingCapture by remember { mutableStateOf<CapturedPhoto?>(null) }
+    var cameraOpen by rememberSaveable { mutableStateOf(false) }
+    var pendingCapture by rememberSaveable { mutableStateOf<CapturedPhoto?>(null) }
+    var sourceFile by rememberSaveable { mutableStateOf<File?>(null) }
+    var adjusting by rememberSaveable { mutableStateOf(false) }
     var photo by remember { mutableStateOf<ImportedPhoto?>(null) }
-    var crop by remember { mutableStateOf<FloatRect?>(null) }
+    var crop by rememberSaveable { mutableStateOf<FloatRect?>(null) }
     var preview by remember { mutableStateOf<Bitmap?>(null) }
     val backgroundWhitener = remember { BackgroundWhitener() }
-    var whiteBackgroundEnabled by remember { mutableStateOf(false) }
+    var whiteBackgroundEnabled by rememberSaveable { mutableStateOf(false) }
     var whiteBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var whiteSource by remember { mutableStateOf<Bitmap?>(null) }
     var backgroundBusy by remember { mutableStateOf(false) }
     var backgroundError by remember { mutableStateOf<String?>(null) }
     DisposableEffect(backgroundWhitener) { onDispose { backgroundWhitener.close() } }
-    var finalPreview by remember { mutableStateOf(false) }
-    var adjustments by remember { mutableStateOf(PhotoAdjustments.NEUTRAL) }
-    var auto by remember { mutableStateOf(false) }
-    var edited by remember { mutableStateOf<Bitmap?>(null) }
-    var appliedSource by remember { mutableStateOf<Bitmap?>(null) }
-    var appliedManual by remember { mutableStateOf<PhotoAdjustments?>(null) }
-    var appliedAuto by remember { mutableStateOf(false) }
-    var adjustmentError by remember { mutableStateOf<String?>(null) }
+    var finalPreview by rememberSaveable { mutableStateOf(false) }
+    var adjustments by rememberSaveable { mutableStateOf(PhotoAdjustments.NEUTRAL) }
+    var auto by rememberSaveable { mutableStateOf(false) }
     val sourceBitmap = if (whiteBackgroundEnabled && whiteSource === preview) whiteBitmap ?: preview else preview
     val backgroundReady = !whiteBackgroundEnabled || (!backgroundBusy && whiteSource === preview && whiteBitmap != null)
-    val adjustmentsReady = sourceBitmap != null && backgroundReady && appliedSource === sourceBitmap && appliedManual == adjustments && appliedAuto == auto
-    val activeBitmap = if (appliedSource === sourceBitmap) edited ?: sourceBitmap else sourceBitmap
+    val edits = rememberPhotoEdits(sourceBitmap, adjustments, auto)
+    val activeBitmap = edits.bitmap
+    val adjustmentsReady = backgroundReady && edits.ready
     LaunchedEffect(preview, whiteBackgroundEnabled) {
         val source = preview
-        if (source == null || !whiteBackgroundEnabled || (whiteSource === source && whiteBitmap != null)) return@LaunchedEffect
+        if (source == null) {
+            whiteSource = null
+            whiteBitmap = null
+            return@LaunchedEffect
+        }
+        if (!whiteBackgroundEnabled || (whiteSource === source && whiteBitmap != null)) return@LaunchedEffect
         backgroundBusy = true
         backgroundError = null
         try {
@@ -82,34 +86,15 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
         catch (_: Exception) { backgroundError = "White background could not be prepared. Turn Background off or reframe and retry." }
         finally { backgroundBusy = false }
     }
-    LaunchedEffect(sourceBitmap, adjustments, auto) {
-        val source = sourceBitmap ?: return@LaunchedEffect
-        adjustmentError = null
-        val manualSettings = adjustments
-        val automatic = auto
-        try {
-            if (automatic || manualSettings != PhotoAdjustments.NEUTRAL) delay(80)
-            val result = withContext(Dispatchers.Default) {
-                val settings = if (automatic) PhotoAdjustmentProcessor.automatic(source,
-                    LandscapeCrop.fit(ImageSize(source.width, source.height)), ImageSize(source.width, source.height)) else manualSettings
-                if (settings == PhotoAdjustments.NEUTRAL) source else PhotoAdjustmentProcessor.apply(source, settings)
-            }
-            edited = result
-            appliedSource = source
-            appliedManual = manualSettings
-            appliedAuto = automatic
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { adjustmentError = "Adjustments could not be applied. Switch Auto on and off to reset." }
-    }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    val workingFiles = remember { mutableListOf<File>() }
-    DisposableEffect(Unit) { onDispose { workingFiles.forEach { it.delete() } } }
+
 
     fun work(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
         scope.launch {
-            busy = true
             error = null
             message = null
             try { action() }
@@ -120,18 +105,55 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     }
     fun openPhoto(uri: Uri) = work {
         val opened = PhotoImporter.open(context, uri)
-        workingFiles += opened.file
-        photo?.file?.delete()
+        sourceFile?.delete()
+        sourceFile = opened.file
+        adjusting = false
         photo = opened
         crop = LandscapeCrop.fit(opened.size)
         preview = null
         finalPreview = false
     }
+    // Re-read the original crop only on export. Preview edits remain cheap and Auto stays identical.
+    suspend fun render(output: File, tone: PhotoColorTone = PhotoColorTone.NEUTRAL): File {
+        val source = requireNotNull(photo)
+        val selection = requireNotNull(crop)
+        val bitmap = PhotoImporter.cropBitmap(source, selection, squareOnly = false, targetWidth = 2100)
+        try {
+            val base = if (whiteBackgroundEnabled) backgroundWhitener.whiten(bitmap) else bitmap
+            try {
+                val result = withContext(Dispatchers.Default) { PhotoAdjustmentProcessor.apply(base, edits.settings) }
+                try { return LandscapeJpegGenerator.generate(output, result, tone) }
+                finally { if (result !== base) result.recycle() }
+            } finally { if (base !== bitmap) base.recycle() }
+        } finally { bitmap.recycle() }
+    }
+
+    LaunchedEffect(Unit) {
+        val file = sourceFile ?: return@LaunchedEffect
+        try {
+            val restored = PhotoImporter.reopen(file)
+            if (sourceFile != file) return@LaunchedEffect
+            photo = restored
+            val savedCrop = crop
+            if (adjusting && savedCrop != null) {
+                val result = PhotoImporter.cropBitmap(restored, savedCrop, false, targetWidth = 800)
+                if (sourceFile == file && adjusting) preview = result
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (sourceFile == file) {
+                finalPreview = false
+                adjusting = false
+                error = "Reopen this photo to continue."
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(OpenPhotoContract()) { uri ->
         if (uri != null) openPhoto(uri)
     }
     pendingCapture?.let { capture ->
-        SaveCaptureScreen(capture) { savedUri ->
+        SaveCaptureScreen(capture, onLater = { pendingCapture = null; onBack() }) { savedUri ->
             pendingCapture = null
             capture.file.delete()
             openPhoto(savedUri)
@@ -141,7 +163,6 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     if (cameraOpen) {
         BackHandler { cameraOpen = false }
         CaptureScreen(state, onCaptured = {
-            workingFiles += it.file
             cameraOpen = false
             pendingCapture = it
         }, onPrinterSetup = { cameraOpen = false }, onChoosePhoto = {
@@ -152,13 +173,14 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
     }
     fun back() {
         if (finalPreview) { finalPreview = false; error = null; message = null }
-        else if (preview != null) { preview = null; error = null; message = null } else onBack()
+        else if (preview != null) { adjusting = false; preview = null; error = null; message = null }
+        else { sourceFile?.delete(); onBack() }
     }
     BackHandler { if (!busy) back() }
 
     Column(Modifier.fillMaxSize().background(CanvasCream).safeDrawingPadding().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 28.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (preview == null) "Landscape Photo" else if (finalPreview) "7 × 5 Print Preview" else "Adjust Photo", style = MaterialTheme.typography.titleLarge)
+        Text(if (preview == null) "Landscape Photo" else if (finalPreview) "7 × 5 Print Preview" else "Adjust Photo", style = MaterialTheme.typography.titleLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
         Text("${if (state.landscapeBorderless) "Borderless" else "Bordered"} • ${state.paperType.label}",
             style = MaterialTheme.typography.bodyMedium, color = Muted)
         val source = photo
@@ -213,12 +235,14 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Background")
+                        Text("Background", Modifier.clickable(enabled = !busy) { whiteBackgroundEnabled = !whiteBackgroundEnabled }, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.size(6.dp))
                         Switch(whiteBackgroundEnabled, onCheckedChange = { whiteBackgroundEnabled = it },
                             enabled = !busy, modifier = Modifier.semantics { contentDescription = "Background" })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Auto")
+                        Text("Auto", Modifier.clickable(enabled = !busy) { adjustments = PhotoAdjustments.NEUTRAL; auto = !auto }, style = MaterialTheme.typography.bodyMedium)
+                        Spacer(Modifier.size(6.dp))
                         Switch(auto, onCheckedChange = { adjustments = PhotoAdjustments.NEUTRAL; auto = it },
                             enabled = !busy, modifier = Modifier.semantics { contentDescription = "Auto" })
                     }
@@ -226,7 +250,7 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                 if (backgroundBusy && whiteBackgroundEnabled) Text("Preparing white background…", style = MaterialTheme.typography.bodySmall)
                 if (whiteBackgroundEnabled) backgroundError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 PhotoAdjustmentControls(adjustments, auto || busy) { adjustments = it }
-                adjustmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                edits.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -234,16 +258,17 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         if (preview == null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button({ cameraOpen = true }, Modifier.weight(1f).height(48.dp), enabled = !busy) { Text("Take Photo") }
-                OutlinedButton({ picker.launch(Unit) }, Modifier.weight(1f).height(48.dp), enabled = !busy) {
+                Button({ cameraOpen = true }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy) { Text("Take Photo") }
+                OutlinedButton({ picker.launch(Unit) }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy) {
                     Text("Open Photo")
                 }
             }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(::back, Modifier.weight(1f).height(48.dp), enabled = !busy) { Text("Back") }
+                OutlinedButton(::back, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy) { Text("Back") }
                 Button({ work {
-                    preview = PhotoImporter.cropBitmap(requireNotNull(photo), requireNotNull(crop), squareOnly = false)
+                    preview = PhotoImporter.cropBitmap(requireNotNull(photo), requireNotNull(crop), squareOnly = false, targetWidth = 800)
+                    adjusting = true
                     whiteBackgroundEnabled = false
                     whiteBitmap = null
                     whiteSource = null
@@ -251,18 +276,18 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                     adjustments = PhotoAdjustments.NEUTRAL
                     auto = false
                     finalPreview = false
-                } }, Modifier.weight(1f).height(48.dp), enabled = !busy && source != null) { Text("Preview") }
+                } }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy && source != null) { Text("Adjust") }
             }
         } else if (!finalPreview) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(::back, Modifier.weight(1f).height(48.dp), enabled = !busy) { Text("Reframe") }
-                Button({ finalPreview = true }, Modifier.weight(1f).height(48.dp), enabled = !busy && adjustmentsReady) { Text("Preview") }
+                OutlinedButton(::back, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy) { Text("Reframe") }
+                Button({ finalPreview = true }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy && adjustmentsReady) { Text("Print preview") }
             }
         } else {
             Text(state.message, color = Muted, style = MaterialTheme.typography.bodySmall)
             OutlinedButton({ work {
                 val jpeg = withContext(Dispatchers.IO) {
-                    LandscapeJpegGenerator.generate(createShareJpeg(File(context.cacheDir, "print"), "landscape-share-"), requireNotNull(activeBitmap))
+                    render(createShareJpeg(File(context.cacheDir, "print"), "landscape-share-"))
                 }
                 SheetJpegActions.share(context, jpeg, "Share landscape photo")
             } }, Modifier.fillMaxWidth().height(48.dp), enabled = !busy && adjustmentsReady) { Text("Share") }
@@ -272,7 +297,7 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                 listOf(true to "Borderless", false to "Bordered").forEach { (borderless, label) ->
                     FilterChip(selected = state.landscapeBorderless == borderless,
                         onClick = { scope.launch { connection.selectLandscapeBorderless(borderless); error = null; message = null } },
-                        label = { Text(label) }, enabled = !busy && !state.checking,
+                        label = { Text(if (state.landscapeBorderless == borderless) "✓ $label" else label) }, enabled = !busy && !state.checking,
                         modifier = Modifier.semantics { contentDescription = "Landscape $label" })
                 }
             }
@@ -282,7 +307,7 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                 scope.launch { connection.selectPaper(paper) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(::back, Modifier.weight(1f).height(48.dp), enabled = !busy) { Text("Back") }
+                OutlinedButton(::back, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy) { Text("Back") }
                 Button({ work {
                     if (connection.state.value.profile == null) connection.refresh()
                     val printer = connection.state.value.profile ?: error(connection.state.value.message)
@@ -290,12 +315,13 @@ fun LandscapePhotoScreen(connection: PrinterConnection, onBack: () -> Unit) {
                     val mode = if (connection.state.value.landscapeBorderless) DirectPrintMode.LANDSCAPE_BORDERLESS
                         else DirectPrintMode.LANDSCAPE_BORDERED
                     message = withContext(Dispatchers.IO) {
-                        val jpeg = LandscapeJpegGenerator.generate(File(context.cacheDir, "print/landscape-direct.jpg"),
-                            requireNotNull(activeBitmap), PhotoColorTone.DIRECT_PRINT_WARM)
-                        DirectIppPrinter.printJpeg(printer, jpeg, "Landscape photo 7x5", paper, mode).message
+                        withPrintFile(context.cacheDir) { job ->
+                            val jpeg = render(job, PhotoColorTone.DIRECT_PRINT_WARM)
+                            DirectIppPrinter.printJpeg(printer, jpeg, "Landscape photo 7x5", paper, mode).message
+                        }
                     }
-                } }, Modifier.weight(1f).height(48.dp), enabled = !busy && !state.checking && adjustmentsReady) {
-                    Text(if (busy) "Printing…" else "Print")
+                } }, Modifier.weight(1f).heightIn(min = 48.dp), enabled = !busy && !state.checking && adjustmentsReady) {
+                    Text(if (busy) "Working…" else if (state.profile == null) "Retry print" else "Print")
                 }
             }
         }

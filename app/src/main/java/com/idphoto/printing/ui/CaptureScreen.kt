@@ -72,7 +72,8 @@ import com.idphoto.printing.image.BitmapLoader
 import com.idphoto.printing.core.FloatRect
 import com.idphoto.printing.print.PrinterConnectionState
 import java.io.File
-import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
 import java.util.UUID
 
 data class CapturedPhoto(
@@ -80,7 +81,7 @@ data class CapturedPhoto(
     val cameraCrop: FloatRect?,
     val framingError: String? = null,
     val allowLowResolution: Boolean = false,
-)
+) : java.io.Serializable
 
 @androidx.annotation.OptIn(markerClass = [TransformExperimental::class])
 @Composable
@@ -306,7 +307,7 @@ fun CaptureScreen(
                         isCapturing = true
                         val previewSize = ImageSize(activePreview.width, activePreview.height)
                         val guide = CaptureGuideMapper.guide(previewSize, guideAspect, guideFraction)
-                        val captureDir = File(context.cacheDir, "captures").apply { mkdirs() }
+                        val captureDir = File(context.filesDir, "pending").apply { mkdirs() }
                         val photoFile = File(
                             captureDir,
                             "${if (landscape) "landscape-photo" else if (asa) "asa-photo" else "id-photo"}-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}.jpg",
@@ -321,38 +322,27 @@ fun CaptureScreen(
                             imageCapture.targetRotation = activePreview.display.rotation
                             imageCapture.takePicture(
                                 options,
-                                ContextCompat.getMainExecutor(context),
+                                Dispatchers.IO.asExecutor(),
                                 object : ImageCapture.OnImageSavedCallback {
                                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-                                        try {
-                                            // Both use cases share the displayed viewport and rotation.
-                                            // Saved JPEGs are cropped to it by CameraX; normalize
-                                            // in upright coordinates rather than mixing raw buffer rotations.
-                                            val mapping = if (landscape) null else runCatching {
-                                                val savedSize = BitmapLoader.uprightSize(photoFile)
-                                                if (asa) CaptureGuideMapper.mapFrame(previewSize, savedSize, guide)
-                                                else CaptureGuideMapper.map(previewSize, savedSize, guide)
-                                            }
+                                        val mapping = if (landscape) null else runCatching {
+                                            val savedSize = BitmapLoader.uprightSize(photoFile)
+                                            if (asa) CaptureGuideMapper.mapFrame(previewSize, savedSize, guide)
+                                            else CaptureGuideMapper.map(previewSize, savedSize, guide)
+                                        }
+                                        ContextCompat.getMainExecutor(context).execute {
                                             isCapturing = false
-                                            onCaptured(
-                                                CapturedPhoto(
-                                                    file = photoFile,
-                                                    cameraCrop = mapping?.getOrNull(),
-                                                    framingError = mapping?.exceptionOrNull()?.message,
-                                                ),
-                                            )
-                                        } catch (error: Exception) {
-                                            photoFile.delete()
-                                            isCapturing = false
-                                            errorMessage = error.message
-                                                ?: "The square guide could not be matched to the saved photo."
+                                            onCaptured(CapturedPhoto(photoFile, mapping?.getOrNull(),
+                                                mapping?.exceptionOrNull()?.message))
                                         }
                                     }
 
                                     override fun onError(exception: ImageCaptureException) {
                                         photoFile.delete()
-                                        isCapturing = false
-                                        errorMessage = exception.message ?: "The camera could not save the photo."
+                                        ContextCompat.getMainExecutor(context).execute {
+                                            isCapturing = false
+                                            errorMessage = exception.message ?: "The camera could not save the photo."
+                                        }
                                     }
                                 },
                             )
@@ -467,7 +457,7 @@ private fun PermissionPrompt(onRequest: () -> Unit, onChoosePhoto: () -> Unit) {
         verticalArrangement = Arrangement.Center,
     ) {
         Text(
-            text = "Camera access is needed to take an ID photo.",
+            text = "Allow camera access to take a photo, or open an existing photo.",
             color = Color.White,
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.titleMedium,

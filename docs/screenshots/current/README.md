@@ -1,6 +1,6 @@
 # Current screenshot gallery
 
-Single import framing, ASA options/side-by-side controls and Landscape Background screenshots were captured from the v1.0.10 local test build on October 27, 2026 in an isolated API 36 emulator. The Landscape print preview was refreshed from the signed v1.0.12 local candidate to show Borderless / Bordered and white margins. The remaining screens retain the previously approved gallery because their interfaces are unchanged. These are actual app screens using reviewed demonstration images; physical phone/printer acceptance remains unverified; source publication was authorized on October 28.
+Home and all ASA screens show signed v1.0.16 on an isolated Android API 36 emulator. The Single review, ID print preview and Landscape crop show the corresponding debug build. Other screens are earlier examples and may differ in button labels and styling. See the [user guide](../../user-guide-v1.0.16.md) for current steps. Physical phone and printer checks remain pending.
 
 | File | Screen |
 | --- | --- |
@@ -15,17 +15,17 @@ Single import framing, ASA options/side-by-side controls and Landscape Backgroun
 | landscape-adjustments.png | Optional white Background, Auto and five sliders |
 | landscape-preview.png | White-margin preview, Borderless / Bordered and Glossy selection |
 | asa-options.png | Together or Separately, with one fixed four-copy layout |
-| asa-separate.png | Side-by-side source photos, direct Open 1/Open 2 and left/right controls |
+| asa-separate.png | Side-by-side source photos, Open 1, Open 2 and Swap sides |
 | asa-adjustments.png | Both people against white, Background/Auto and five sliders |
 | asa-preview.png | Four upright horizontal photos on the landscape-oriented sheet preview |
 
 ## Demonstration sources
 
-The ID selection/review/output examples use NASA's STS-135 crew image, **STS135-S-002**, solely as sample input to demonstrate group selection and cropping. Credit: NASA. [Mission and crew information](https://www.nasa.gov/mission/sts-135/) · [Original image](https://images-assets.nasa.gov/image/sts135-s-002/sts135-s-002~orig.jpg) · [NASA image/media guidance](https://www.nasa.gov/nasa-brand-center/images-and-media/). NASA and the depicted individuals do not endorse this application. These are not customer portraits or documents for official ID use.
+The ID selection/review/output examples use NASA's STS-135 crew image, **STS135-S-002**, to demonstrate framing and cropping. Credit: NASA. [Mission and crew information](https://www.nasa.gov/mission/sts-135/) · [Original image](https://images-assets.nasa.gov/image/sts135-s-002/sts135-s-002~orig.jpg) · [NASA image/media guidance](https://www.nasa.gov/nasa-brand-center/images-and-media/). NASA and the depicted individuals do not endorse this application. These are not customer portraits or documents for official ID use.
 
 ASA uses upper-body crops of two crew members from the same public NASA demonstration image, either together or supplied separately. No customer portraits are used. Background removal uses the established on-device segmenter, which [supports single or multiple people](https://developers.google.com/ml-kit/vision/selfie-segmentation).
 
-Camera and retained landscape crop examples use the Android emulator's virtual room. The optional Landscape Background and new bordered preview use the same public NASA fixture. No private customer images, account information, printer addresses or signing material are included. Printer Setup captures containing local configuration are excluded from this public gallery.
+Camera and Landscape crop examples use the Android emulator's virtual room. The optional Landscape Background and new bordered preview use the same public NASA fixture. No private customer images, account information, printer addresses or signing material are included. Printer Setup captures containing local configuration are excluded from this public gallery.
 
 ## Verification scope
 

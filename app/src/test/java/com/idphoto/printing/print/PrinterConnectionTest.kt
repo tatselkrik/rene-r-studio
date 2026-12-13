@@ -98,14 +98,19 @@ class PrinterConnectionTest {
         assertEquals(moved, connection.state.value.profile)
     }
 
-    @Test fun `new printer is discovered and paired without blocking capture state`() = runBlocking {
+    @Test fun `new printer cannot print until the exact candidate is verified`() = runBlocking {
         var stored: DirectPrinterProfile? = null
         val connection = PrinterConnection({ stored }, { stored = it }, { original.probeAddress() }) { _, pin ->
             assertNull(pin)
             original
         }
         connection.refresh()
+        assertNull(stored)
+        assertNull(connection.state.value.profile)
+        assertEquals(original, connection.state.value.candidate)
+        connection.confirm(original)
         assertEquals(original, stored)
+        assertNull(connection.state.value.candidate)
         assertFalse(connection.state.value.checking)
     }
 
@@ -118,6 +123,21 @@ class PrinterConnectionTest {
         assertEquals(original, stored)
         assertNull(connection.state.value.profile)
         assertTrue(connection.state.value.message.contains("certificate changed"))
+    }
+
+    @Test fun `manual replacement requires confirmation and cancel preserves the original pin`() = runBlocking {
+        var stored = original
+        val changed = original.copy(certificateSha256 = "replacement")
+        val connection = PrinterConnection({ stored }, { stored = it }, { "test" }) { _, _ -> changed }
+        connection.connect("test")
+        assertNull(connection.state.value.profile)
+        assertEquals(original, stored)
+        connection.dismiss(changed)
+        assertTrue(runCatching { connection.confirm(changed) }.isFailure)
+        assertEquals(original, stored)
+        connection.connect("test")
+        connection.confirm(changed)
+        assertEquals(changed, stored)
     }
 
     @Test fun `legacy unencrypted profile requires explicit secure setup`() = runBlocking {

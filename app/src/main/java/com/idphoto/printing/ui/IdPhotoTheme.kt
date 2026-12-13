@@ -16,6 +16,13 @@ val Muted = Color(0xFF5C665F)
 
 private val AppColors = lightColorScheme(
     primary = Pine,
+    secondary = Pine,
+    secondaryContainer = Mint,
+    onSecondaryContainer = PineDark,
+    surfaceVariant = Mint,
+    onSurfaceVariant = Muted,
+    outline = Muted,
+    outlineVariant = Color(0xFFBCCFC3),
     onPrimary = Color.White,
     primaryContainer = Mint,
     onPrimaryContainer = PineDark,
